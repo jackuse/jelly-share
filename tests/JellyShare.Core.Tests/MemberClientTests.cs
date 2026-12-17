@@ -1,0 +1,90 @@
+using System.Net;
+using System.Text;
+using JellyShare.Core;
+using Xunit;
+
+namespace JellyShare.Core.Tests;
+
+public class MemberClientTests
+{
+    private sealed class FakeServer : HttpMessageHandler
+    {
+        public List<HttpRequestMessage> Requests { get; } = [];
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Requests.Add(request);
+            var path = request.RequestUri!.PathAndQuery;
+            string json = path switch
+            {
+                _ when path.StartsWith("/jf/Users/Me", StringComparison.Ordinal) => """{"Id":"u1","Policy":{"RemoteClientBitrateLimit":8000000}}""",
+                _ when path.Contains("includeItemTypes=Series", StringComparison.Ordinal) =>
+                    """{"Items":[{"Id":"s1","Name":"The Bear","Type":"Series","ProductionYear":2022,"ProviderIds":{"Tvdb":"403245"}}],"TotalRecordCount":1}""",
+                _ when path.Contains("includeItemTypes=Movie,Episode", StringComparison.Ordinal) =>
+                    """
+                    {"Items":[
+                      {"Id":"m1","Name":"Dune","Type":"Movie","ProductionYear":2024,"ProviderIds":{"Tmdb":"693134"},"LocationType":"FileSystem",
+                       "MediaStreams":[{"Type":"Video","Index":0},{"Type":"Subtitle","Index":2,"Codec":"subrip","Language":"fra","IsExternal":true,"IsForced":true,"IsHearingImpaired":false},
+                                       {"Type":"Subtitle","Index":3,"Codec":"subrip","Language":"eng","IsExternal":false}]},
+                      {"Id":"e1","Name":"System","Type":"Episode","SeriesId":"s1","SeriesName":"The Bear","ParentIndexNumber":1,"IndexNumber":1,"ProviderIds":{},"LocationType":"FileSystem"},
+                      {"Id":"e2","Name":"Missing","Type":"Episode","SeriesId":"s1","ParentIndexNumber":1,"IndexNumber":2,"LocationType":"Virtual"}
+                    ],"TotalRecordCount":3}
+                    """,
+                _ when path.StartsWith("/jf/Videos/m1/m1/Subtitles/2/Stream.srt", StringComparison.Ordinal) => "1\n00:00:01,000 --> 00:00:02,000\nBonjour\n",
+                _ when path.StartsWith("/jf/Users/AuthenticateByName", StringComparison.Ordinal) =>
+                    """{"AccessToken":"tok","User":{"Id":"u1"}}""",
+                _ => throw new InvalidOperationException("unexpected " + path),
+            };
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") });
+        }
+    }
+
+    [Fact]
+    public async Task Reads_movies_and_episodes_with_series_ids_and_skips_missing_episodes()
+    {
+        var server = new FakeServer();
+        var client = new MemberClient(new HttpClient(server), "dev1");
+
+        var catalog = await client.GetCatalogAsync(new Uri("http://paul:8096/jf/"), "tok", CancellationToken.None);
+
+        Assert.Equal(2, catalog.Count);
+        Assert.Equal(["movie-tmdb-693134"], TitleKeys.All(catalog[0].Title));
+        var ep = catalog[1].Title;
+        Assert.Equal(("The Bear", 2022, 1, 1), (ep.SeriesName, ep.SeriesYear, ep.Season, ep.Episode));
+        Assert.Equal("episode-tvdb-403245-s01e01", TitleKeys.Primary(ep));
+        Assert.All(server.Requests, r => Assert.Contains("Token=\"tok\"", r.Headers.Authorization!.Parameter, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Catalog_lists_only_external_subtitles_and_they_can_be_downloaded()
+    {
+        var client = new MemberClient(new HttpClient(new FakeServer()), "dev1");
+        var paul = new Member("paul", new Uri("http://paul:8096/jf/"), "tok");
+
+        var read = Assert.IsType<CatalogResult.Read>(await client.ReadAsync(paul, CancellationToken.None));
+        var sub = Assert.Single(read.Entries[0].Subtitles!);
+
+        Assert.Equal(new ExternalSubtitle(2, "subrip", "fra", IsForced: true, IsHearingImpaired: false), sub);
+        Assert.Equal("1\n00:00:01,000 --> 00:00:02,000\nBonjour\n", await client.ReadSubtitleAsync(paul, "m1", sub, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Catalog_read_carries_the_owners_bitrate_cap()
+    {
+        var client = new MemberClient(new HttpClient(new FakeServer()), "dev1");
+
+        var read = Assert.IsType<CatalogResult.Read>(await client.ReadAsync(new Member("paul", new Uri("http://paul:8096/jf/"), "tok"), CancellationToken.None));
+
+        Assert.Equal(8_000_000, read.BitrateCap);
+    }
+
+    [Fact]
+    public async Task Authenticate_returns_token_and_user_id()
+    {
+        var client = new MemberClient(new HttpClient(new FakeServer()), "dev1");
+
+        var session = await client.AuthenticateAsync(new Uri("http://paul:8096/jf/"), "circle-me", "pw", CancellationToken.None);
+
+        Assert.Equal(new CircleSession("tok", "u1"), session);
+    }
+}

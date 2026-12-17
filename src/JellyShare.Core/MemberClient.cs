@@ -1,0 +1,328 @@
+using System.Globalization;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace JellyShare.Core;
+
+/// <summary>Result of logging in with a Circle account.</summary>
+public sealed record CircleSession(string Token, string UserId);
+
+/// <summary>Talks to another Member's Home server through the Jellyfin REST API, as their Circle account.</summary>
+public sealed class MemberClient : ICatalogSource, ICopyStreams
+{
+    private const int PageSize = 500;
+    private readonly HttpClient _http;
+    private readonly string _deviceId;
+
+    public MemberClient(HttpClient http, string deviceId)
+    {
+        _http = http;
+        _deviceId = deviceId;
+    }
+
+    /// <summary>Exchanges Circle account credentials for a token. The password is not kept.</summary>
+    public async Task<CircleSession> AuthenticateAsync(Uri baseUrl, string userName, string password, CancellationToken ct)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Post, new Uri(baseUrl, "Users/AuthenticateByName"))
+        {
+            Content = JsonContent.Create(new { Username = userName, Pw = password }),
+        };
+        req.Headers.Authorization = Auth(null);
+        using var res = await _http.SendAsync(req, ct).ConfigureAwait(false);
+        res.EnsureSuccessStatusCode();
+        var body = await res.Content.ReadFromJsonAsync<AuthResult>(ct).ConfigureAwait(false)
+                   ?? throw new InvalidOperationException("Empty authentication response");
+        return new CircleSession(body.AccessToken, body.User.Id);
+    }
+
+    /// <summary>
+    /// Reads a Member's Catalog and says what their Home server's answer means:
+    /// 401/403 is Revoked; no answer, an HTTP error or an unreadable body is Offline.
+    /// </summary>
+    public async Task<CatalogResult> ReadAsync(Member member, CancellationToken ct)
+    {
+        try
+        {
+            var (entries, cap) = await ReadCatalogAsync(member.BaseUrl, member.Token, ct).ConfigureAwait(false);
+            return new CatalogResult.Read(entries, cap);
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+        {
+            return new CatalogResult.Revoked($"{(int)ex.StatusCode!} {ex.StatusCode}");
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException or NotSupportedException)
+        {
+            return new CatalogResult.Offline(ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// Opens a Copy on the owner's Home server. The owner's Circle bitrate cap (the Circle account's
+    /// RemoteClientBitrateLimit) is asked for explicitly, so the owner's server streams the raw file when
+    /// it fits under the cap and transcodes otherwise, whether or not it sees this server as remote.
+    /// </summary>
+    public async Task<CopyOpen> OpenAsync(Member member, string itemId, string? range, CancellationToken ct)
+    {
+        try
+        {
+            var me = await GetAsync<ItemDto>(member.BaseUrl, "Users/Me", member.Token, ct).ConfigureAwait(false);
+            var cap = me.Policy?.RemoteClientBitrateLimit is > 0 ? me.Policy.RemoteClientBitrateLimit : null;
+
+            using var infoReq = new HttpRequestMessage(HttpMethod.Post, new Uri(member.BaseUrl, $"Items/{itemId}/PlaybackInfo?userId={me.Id}"))
+            {
+                Content = JsonContent.Create(new { DeviceProfile = RelayProfile, MaxStreamingBitrate = cap, AutoOpenLiveStream = false }, options: PascalCase),
+            };
+            infoReq.Headers.Authorization = Auth(member.Token);
+            using var infoRes = await _http.SendAsync(infoReq, ct).ConfigureAwait(false);
+            infoRes.EnsureSuccessStatusCode();
+            var info = await infoRes.Content.ReadFromJsonAsync<PlaybackInfoDto>(ct).ConfigureAwait(false);
+            var source = info?.MediaSources.FirstOrDefault() ?? throw new InvalidOperationException("No media source");
+
+            if (source.SupportsDirectStream || source.SupportsDirectPlay)
+            {
+                return await StreamAsync(new Uri(member.BaseUrl, $"Videos/{itemId}/stream?static=true&mediaSourceId={source.Id}&ApiKey={member.Token}"), range, ct).ConfigureAwait(false);
+            }
+
+            if (source.TranscodingUrl is not { } master)
+            {
+                return new CopyOpen.Unavailable(MemberStatus.Offline, "owner offers neither the file nor a transcode");
+            }
+
+            // Over the cap: follow the owner's master playlist to its variant playlist (ADR 0005).
+            var masterUrl = new Uri(member.BaseUrl, WithToken(master.TrimStart('/'), member.Token));
+            var masterBody = await GetTextAsync(masterUrl, member.Token, ct).ConfigureAwait(false);
+            var variant = masterBody.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0 && !l.StartsWith('#'))
+                          ?? throw new InvalidOperationException("Empty master playlist");
+            var variantUrl = new Uri(masterUrl, WithToken(variant, member.Token));
+            return new CopyOpen.Hls(await GetTextAsync(variantUrl, member.Token, ct).ConfigureAwait(false), variantUrl);
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+        {
+            return new CopyOpen.Unavailable(MemberStatus.Revoked, $"{(int)ex.StatusCode!} {ex.StatusCode}");
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException or NotSupportedException)
+        {
+            return new CopyOpen.Unavailable(MemberStatus.Offline, ex.Message);
+        }
+    }
+
+    public async Task<CopyOpen> OpenPathAsync(Member member, string path, string? range, CancellationToken ct)
+    {
+        try
+        {
+            return await StreamAsync(new Uri(member.BaseUrl, WithToken(path, member.Token)), range, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is HttpRequestException or TaskCanceledException or UriFormatException)
+        {
+            return new CopyOpen.Unavailable(MemberStatus.Offline, ex.Message);
+        }
+    }
+
+    private static string WithToken(string relative, string token) =>
+        relative.Contains("ApiKey=", StringComparison.OrdinalIgnoreCase) ? relative : $"{relative}{(relative.Contains('?', StringComparison.Ordinal) ? '&' : '?')}ApiKey={token}";
+
+    private async Task<string> GetTextAsync(Uri url, string token, CancellationToken ct)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Get, url);
+        req.Headers.Authorization = Auth(token);
+        using var res = await _http.SendAsync(req, ct).ConfigureAwait(false);
+        res.EnsureSuccessStatusCode();
+        return await res.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+    }
+
+    /// <summary>GETs a stream on the owner's server; the response stays open inside the returned RemoteStream.</summary>
+    private async Task<CopyOpen> StreamAsync(Uri url, string? range, CancellationToken ct)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Get, url);
+        if (range is not null)
+        {
+            req.Headers.TryAddWithoutValidation("Range", range);
+        }
+
+        var res = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        try
+        {
+            if (res.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+            {
+                return new CopyOpen.Unavailable(MemberStatus.Revoked, $"{(int)res.StatusCode} {res.StatusCode}");
+            }
+
+            if (!res.IsSuccessStatusCode)
+            {
+                return new CopyOpen.Unavailable(MemberStatus.Offline, $"{(int)res.StatusCode} {res.StatusCode}");
+            }
+
+            var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var h in res.Headers.Concat(res.Content.Headers))
+            {
+                if (h.Key is "Content-Type" or "Content-Length" or "Content-Range" or "Accept-Ranges")
+                {
+                    headers[h.Key] = string.Join(", ", h.Value);
+                }
+            }
+
+            var opened = new RemoteStream((int)res.StatusCode, headers, await res.Content.ReadAsStreamAsync(ct).ConfigureAwait(false), res);
+            res = null; // now owned by the RemoteStream
+            return new CopyOpen.Opened(opened);
+        }
+        finally
+        {
+            res?.Dispose();
+        }
+    }
+
+    /// <summary>Takes any file as is; above the cap, asks the owner for an H.264/AAC HLS transcode.</summary>
+    private static readonly string[] TextSubtitleFormats = ["srt", "subrip", "ass", "ssa", "vtt", "webvtt", "mov_text"];
+
+    private static readonly string[] ImageSubtitleFormats = ["pgssub", "pgs", "dvdsub", "dvbsub", "vobsub"];
+
+    private static readonly object RelayProfile = new
+    {
+        Name = "Jelly Share relay",
+        DirectPlayProfiles = new[] { new { Type = "Video" } },
+        TranscodingProfiles = new[] { new { Type = "Video", Container = "ts", VideoCodec = "h264", AudioCodec = "aac", Protocol = "hls", Context = "Streaming", BreakOnNonKeyFrames = false } },
+        ContainerProfiles = Array.Empty<object>(),
+        CodecProfiles = Array.Empty<object>(),
+        // Every subtitle is handled by the Home server (copied files, or streams inside the raw file):
+        // without these, the owner burns in any subtitle it picks by default and transcodes.
+        SubtitleProfiles = TextSubtitleFormats.Select(f => new { Format = f, Method = "External" })
+            .Concat(TextSubtitleFormats.Concat(ImageSubtitleFormats).Select(f => new { Format = f, Method = "Embed" }))
+            .ToArray(),
+    };
+
+    private static readonly JsonSerializerOptions PascalCase = new() { PropertyNamingPolicy = null };
+
+    /// <summary>Reads everything the Circle account can see: movies and episodes, with their ids.</summary>
+    public async Task<IReadOnlyList<CatalogEntry>> GetCatalogAsync(Uri baseUrl, string token, CancellationToken ct) =>
+        (await ReadCatalogAsync(baseUrl, token, ct).ConfigureAwait(false)).Entries;
+
+    private async Task<(IReadOnlyList<CatalogEntry> Entries, long? Cap)> ReadCatalogAsync(Uri baseUrl, string token, CancellationToken ct)
+    {
+        var me = await GetAsync<ItemDto>(baseUrl, "Users/Me", token, ct).ConfigureAwait(false);
+        var cap = me.Policy?.RemoteClientBitrateLimit is > 0 ? me.Policy.RemoteClientBitrateLimit : null;
+        var series = new Dictionary<string, ItemDto>(StringComparer.Ordinal);
+        await foreach (var s in PagesAsync(baseUrl, token, me.Id, "Series", ct).ConfigureAwait(false))
+        {
+            series[s.Id] = s;
+        }
+
+        var entries = new List<CatalogEntry>();
+        await foreach (var item in PagesAsync(baseUrl, token, me.Id, "Movie,Episode", ct).ConfigureAwait(false))
+        {
+            if (string.Equals(item.LocationType, "Virtual", StringComparison.OrdinalIgnoreCase))
+            {
+                continue; // a missing episode placeholder, there is no file to play
+            }
+
+            var ids = item.ProviderIds ?? new Dictionary<string, string>();
+            if (item.Type == "Movie")
+            {
+                entries.Add(new CatalogEntry(new Title(TitleKind.Movie, item.Name ?? string.Empty, item.ProductionYear, ids), item.Id, Subtitles(item)));
+            }
+            else if (item.Type == "Episode")
+            {
+                series.TryGetValue(item.SeriesId ?? string.Empty, out var parent);
+                entries.Add(new CatalogEntry(
+                    new Title(
+                        TitleKind.Episode,
+                        item.Name ?? string.Empty,
+                        item.ProductionYear,
+                        ids,
+                        SeriesName: parent?.Name ?? item.SeriesName,
+                        SeriesYear: parent?.ProductionYear,
+                        SeriesProviderIds: parent?.ProviderIds,
+                        Season: item.ParentIndexNumber,
+                        Episode: item.IndexNumber),
+                    item.Id,
+                    Subtitles(item)));
+            }
+        }
+
+        return (entries, cap);
+    }
+
+    /// <summary>Downloads one external subtitle as text; null on any failure.</summary>
+    public async Task<string?> ReadSubtitleAsync(Member member, string itemId, ExternalSubtitle subtitle, CancellationToken ct)
+    {
+        var ext = subtitle.Codec.ToLowerInvariant() switch { "subrip" => "srt", "webvtt" => "vtt", var c => c };
+        try
+        {
+            return await GetTextAsync(new Uri(member.BaseUrl, $"Videos/{itemId}/{itemId}/Subtitles/{subtitle.Index}/Stream.{ext}"), member.Token, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is HttpRequestException or TaskCanceledException)
+        {
+            return null;
+        }
+    }
+
+    private static List<ExternalSubtitle>? Subtitles(ItemDto item) =>
+        item.MediaStreams?
+            .Where(s => s.Type == "Subtitle" && s.IsExternal && s.Codec is not null)
+            .Select(s => new ExternalSubtitle(s.Index, s.Codec!, s.Language, s.IsForced, s.IsHearingImpaired))
+            .ToList() is { Count: > 0 } list ? list : null;
+
+    private async IAsyncEnumerable<ItemDto> PagesAsync(Uri baseUrl, string token, string userId, string types, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
+        for (var start = 0; ; start += PageSize)
+        {
+            var path = string.Create(
+                CultureInfo.InvariantCulture,
+                $"Items?userId={userId}&recursive=true&includeItemTypes={types}&fields=ProviderIds,MediaStreams&enableImages=false&enableUserData=false&startIndex={start}&limit={PageSize}");
+            var page = await GetAsync<ItemsPage>(baseUrl, path, token, ct).ConfigureAwait(false);
+            foreach (var item in page.Items)
+            {
+                yield return item;
+            }
+
+            if (page.Items.Count < PageSize || start + page.Items.Count >= page.TotalRecordCount)
+            {
+                yield break;
+            }
+        }
+    }
+
+    private async Task<T> GetAsync<T>(Uri baseUrl, string path, string token, CancellationToken ct)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Get, new Uri(baseUrl, path));
+        req.Headers.Authorization = Auth(token);
+        using var res = await _http.SendAsync(req, ct).ConfigureAwait(false);
+        res.EnsureSuccessStatusCode();
+        return await res.Content.ReadFromJsonAsync<T>(ct).ConfigureAwait(false)
+               ?? throw new InvalidOperationException($"Empty response from {path}");
+    }
+
+    private AuthenticationHeaderValue Auth(string? token)
+    {
+        var value = $"Client=\"JellyShare\", Device=\"JellyShare\", DeviceId=\"{_deviceId}\", Version=\"0.1.0\"";
+        return new AuthenticationHeaderValue("MediaBrowser", token is null ? value : $"{value}, Token=\"{token}\"");
+    }
+
+    private sealed record AuthResult(string AccessToken, ItemDto User);
+
+    private sealed record PolicyDto(long? RemoteClientBitrateLimit);
+
+    private sealed record StreamDto(string? Type, int Index, string? Codec, string? Language, bool IsExternal, bool IsForced, bool IsHearingImpaired);
+
+    private sealed record MediaSourceDto(string Id, bool SupportsDirectStream, bool SupportsDirectPlay, string? TranscodingUrl);
+
+    private sealed record PlaybackInfoDto(List<MediaSourceDto> MediaSources);
+
+    private sealed record ItemsPage(List<ItemDto> Items, int TotalRecordCount);
+
+    private sealed record ItemDto(
+        string Id,
+        string? Name,
+        string? Type,
+        int? ProductionYear,
+        Dictionary<string, string>? ProviderIds,
+        string? SeriesId,
+        string? SeriesName,
+        int? ParentIndexNumber,
+        int? IndexNumber,
+        string? LocationType,
+        PolicyDto? Policy = null,
+        List<StreamDto>? MediaStreams = null);
+}

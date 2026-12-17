@@ -1,0 +1,283 @@
+using System.Text.Json;
+using JellyShare.Core;
+using Xunit;
+
+namespace JellyShare.Core.Tests;
+
+/// <summary>Sync orchestration, through the CircleSync interface with an in-memory Catalog source.</summary>
+public sealed class CircleSyncTests : IDisposable
+{
+    private readonly string _dir = Path.Combine(Path.GetTempPath(), "jellyshare-sync-" + Guid.NewGuid().ToString("N"));
+    private readonly FakeSource _source = new();
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_dir))
+        {
+            Directory.Delete(_dir, recursive: true);
+        }
+    }
+
+    private sealed class FakeSource : ICatalogSource
+    {
+        public Dictionary<string, CatalogResult> Answers { get; } = new();
+
+        public Dictionary<(string ItemId, int Index), string?> SubtitleTexts { get; } = new();
+
+        public List<(string Member, string ItemId, int Index)> SubtitleCalls { get; } = [];
+
+        public Task<CatalogResult> ReadAsync(Member member, CancellationToken ct) => Task.FromResult(Answers[member.Name]);
+
+        public Task<string?> ReadSubtitleAsync(Member member, string itemId, ExternalSubtitle subtitle, CancellationToken ct)
+        {
+            SubtitleCalls.Add((member.Name, itemId, subtitle.Index));
+            return Task.FromResult(SubtitleTexts.GetValueOrDefault((itemId, subtitle.Index)));
+        }
+    }
+
+    private static CatalogEntry WithSubs(CatalogEntry e, params ExternalSubtitle[] subs) => e with { Subtitles = subs };
+
+    private static readonly ExternalSubtitle EnSrt = new(0, "subrip", "eng", IsForced: false, IsHearingImpaired: false);
+    private static readonly ExternalSubtitle FrForced = new(1, "subrip", "fra", IsForced: true, IsHearingImpaired: false);
+
+    private string[] Files(string ext) => Directory.Exists(Path.Combine(_dir, "circle"))
+        ? Directory.GetFiles(Path.Combine(_dir, "circle"), "*" + ext, SearchOption.AllDirectories).Select(Path.GetFileName).Order().ToArray()!
+        : [];
+
+    private static readonly Member Paul = new("paul", new Uri("http://paul:8096/"), "tp");
+    private static readonly Member Lea = new("lea", new Uri("http://lea:8096/"), "tl");
+
+    private static CatalogEntry Movie(string name, string tmdb, string id) =>
+        new(new Title(TitleKind.Movie, name, 2024, new Dictionary<string, string> { ["Tmdb"] = tmdb }), id);
+
+    private static CatalogEntry Episode(string series, string tvdb, int s, int e, string id) =>
+        new(new Title(TitleKind.Episode, "ep", null, new Dictionary<string, string>(), series, 2022, new Dictionary<string, string> { ["Tvdb"] = tvdb }, s, e), id);
+
+    private CircleSync Sync() => new(_source, Path.Combine(_dir, "circle"), Path.Combine(_dir, "data"), "http://localhost:8096/");
+
+    private Task<SyncReport> Run(params Member[] members) => Sync().RunAsync([], members, CancellationToken.None);
+
+    private string[] Strms() => Directory.Exists(Path.Combine(_dir, "circle"))
+        ? Directory.GetFiles(Path.Combine(_dir, "circle"), "*.strm", SearchOption.AllDirectories)
+            .Select(f => Path.GetRelativePath(Path.Combine(_dir, "circle"), f).Replace('\\', '/')).Order().ToArray()
+        : [];
+
+    [Fact]
+    public async Task Reachable_member_titles_land_in_the_circle_libraries_with_a_local_play_url()
+    {
+        _source.Answers["paul"] = new CatalogResult.Read([Movie("Dune", "693134", "p1"), Episode("Silo", "403245", 1, 1, "p2")]);
+
+        var report = await Run(Paul);
+
+        Assert.Equal(MemberStatus.Reachable, report.Members["paul"]);
+        Assert.Equal(2, report.RemoteTitles);
+        Assert.True(report.Changed);
+        Assert.Equal(
+            ["movies/Dune (2024) [tmdbid-693134]/Dune (2024) [tmdbid-693134].strm", "shows/Silo (2022) [tvdbid-403245]/Season 01/Silo S01E01.strm"],
+            Strms());
+        var strm = File.ReadAllText(Path.Combine(_dir, "circle", Strms()[0]));
+        Assert.Equal("http://localhost:8096/JellyShare/Play/movie-tmdb-693134\n", strm);
+    }
+
+    [Fact]
+    public async Task Libraries_describe_one_folder_per_kind_under_the_circle_root()
+    {
+        var libs = Sync().Libraries;
+
+        Assert.Equal([LibraryKind.Movies, LibraryKind.Shows], libs.Select(l => l.Kind));
+        Assert.All(libs, l => Assert.StartsWith(Path.Combine(_dir, "circle"), l.Path, StringComparison.Ordinal));
+        Assert.Equal(2, libs.Select(l => l.Name).Distinct().Count());
+        await Task.CompletedTask;
+    }
+
+    [Fact]
+    public async Task Copy_index_lists_every_copy_per_remote_title()
+    {
+        _source.Answers["paul"] = new CatalogResult.Read([Movie("Dune", "693134", "p1")]);
+        _source.Answers["lea"] = new CatalogResult.Read([Movie("Dune", "693134", "l1")]);
+
+        await Run(Paul, Lea);
+
+        var index = JsonSerializer.Deserialize<Dictionary<string, List<Copy>>>(File.ReadAllText(Path.Combine(_dir, "data", "index.json")))!;
+        Assert.Equal([new Copy("lea", "l1"), new Copy("paul", "p1")], index["movie-tmdb-693134"]);
+    }
+
+    [Fact]
+    public async Task Offline_member_keeps_titles_from_the_last_good_read()
+    {
+        _source.Answers["paul"] = new CatalogResult.Read([Movie("Dune", "693134", "p1")]);
+        await Run(Paul);
+
+        _source.Answers["paul"] = new CatalogResult.Offline("connection refused");
+        var report = await Run(Paul);
+
+        Assert.Equal(MemberStatus.Offline, report.Members["paul"]);
+        Assert.Single(Strms());
+        Assert.False(report.Changed);
+    }
+
+    [Fact]
+    public async Task Offline_member_never_read_contributes_nothing_and_does_not_fail()
+    {
+        _source.Answers["paul"] = new CatalogResult.Offline("timeout");
+
+        var report = await Run(Paul);
+
+        Assert.Equal(MemberStatus.Offline, report.Members["paul"]);
+        Assert.Empty(Strms());
+    }
+
+    [Fact]
+    public async Task One_offline_member_does_not_stop_the_others()
+    {
+        _source.Answers["paul"] = new CatalogResult.Offline("unreadable response");
+        _source.Answers["lea"] = new CatalogResult.Read([Movie("Dune", "693134", "l1")]);
+
+        var report = await Run(Paul, Lea);
+
+        Assert.Equal(MemberStatus.Reachable, report.Members["lea"]);
+        Assert.Single(Strms());
+    }
+
+    [Fact]
+    public async Task Revoked_member_titles_go_at_once_and_their_cache_is_forgotten()
+    {
+        _source.Answers["paul"] = new CatalogResult.Read([Movie("Dune", "693134", "p1")]);
+        await Run(Paul);
+
+        _source.Answers["paul"] = new CatalogResult.Revoked("401");
+        var revoked = await Run(Paul);
+        Assert.Equal(MemberStatus.Revoked, revoked.Members["paul"]);
+        Assert.Empty(Strms());
+
+        // Even if Paul is then merely offline, nothing comes back from a stale cache.
+        _source.Answers["paul"] = new CatalogResult.Offline("timeout");
+        await Run(Paul);
+        Assert.Empty(Strms());
+    }
+
+    [Fact]
+    public async Task Member_who_left_the_circle_disappears_at_the_next_sync()
+    {
+        _source.Answers["paul"] = new CatalogResult.Read([Movie("Dune", "693134", "p1")]);
+        _source.Answers["lea"] = new CatalogResult.Read([Movie("Sintel", "45745", "l1")]);
+        await Run(Paul, Lea);
+
+        var report = await Run(Lea);
+
+        Assert.Equal(["movies/Sintel (2024) [tmdbid-45745]/Sintel (2024) [tmdbid-45745].strm"], Strms());
+        Assert.False(report.Members.ContainsKey("paul"));
+    }
+
+    [Fact]
+    public async Task Own_titles_hide_remote_ones()
+    {
+        _source.Answers["paul"] = new CatalogResult.Read([Movie("Dune", "693134", "p1")]);
+
+        var report = await Sync().RunAsync([Movie("Dune", "693134", "mine").Title], [Paul], CancellationToken.None);
+
+        Assert.Equal(0, report.RemoteTitles);
+        Assert.Empty(Strms());
+    }
+
+    [Fact]
+    public async Task Changed_bitrate_cap_asks_to_reprobe_that_members_titles_only()
+    {
+        _source.Answers["paul"] = new CatalogResult.Read([Movie("Dune", "693134", "p1")], BitrateCap: null);
+        _source.Answers["lea"] = new CatalogResult.Read([Movie("Sintel", "45745", "l1")], BitrateCap: 20_000_000);
+        Assert.Empty((await Run(Paul, Lea)).Reprobe); // first read: nothing was probed under another cap
+
+        _source.Answers["paul"] = new CatalogResult.Read([Movie("Dune", "693134", "p1")], BitrateCap: 8_000_000);
+        var report = await Run(Paul, Lea);
+
+        var path = Assert.Single(report.Reprobe);
+        Assert.EndsWith("Dune (2024) [tmdbid-693134].strm", path, StringComparison.Ordinal);
+        Assert.True(Path.IsPathRooted(path) && File.Exists(path));
+    }
+
+    [Fact]
+    public async Task Unchanged_cap_or_offline_member_asks_for_no_reprobe()
+    {
+        _source.Answers["paul"] = new CatalogResult.Read([Movie("Dune", "693134", "p1")], BitrateCap: 8_000_000);
+        await Run(Paul);
+        Assert.Empty((await Run(Paul)).Reprobe);
+
+        _source.Answers["paul"] = new CatalogResult.Offline("timeout");
+        Assert.Empty((await Run(Paul)).Reprobe);
+    }
+
+    [Fact]
+    public async Task External_subtitles_of_the_first_copy_land_next_to_the_strm()
+    {
+        _source.Answers["lea"] = new CatalogResult.Read([WithSubs(Movie("Dune", "693134", "l1"), EnSrt, FrForced)]);
+        _source.Answers["paul"] = new CatalogResult.Read([WithSubs(Movie("Dune", "693134", "p1"), new ExternalSubtitle(0, "subrip", "deu", false, false))]);
+        _source.SubtitleTexts[("l1", 0)] = "hello";
+        _source.SubtitleTexts[("l1", 1)] = "bonjour";
+
+        var report = await Run(Paul, Lea);
+
+        Assert.Equal(["Dune (2024) [tmdbid-693134].eng.srt", "Dune (2024) [tmdbid-693134].fra.forced.srt"], Files(".srt"));
+        var fr = Directory.GetFiles(Path.Combine(_dir, "circle"), "*.fra.forced.srt", SearchOption.AllDirectories).Single();
+        Assert.Equal("bonjour", File.ReadAllText(fr));
+        Assert.DoesNotContain(_source.SubtitleCalls, c => c.Member == "paul"); // only the first Copy's subtitles
+        Assert.True(report.Changed);
+    }
+
+    [Fact]
+    public async Task Subtitles_are_downloaded_once_and_removed_with_their_title()
+    {
+        _source.Answers["lea"] = new CatalogResult.Read([WithSubs(Movie("Dune", "693134", "l1"), EnSrt)]);
+        _source.SubtitleTexts[("l1", 0)] = "hello";
+        var first = await Run(Lea);
+        var second = await Run(Lea);
+
+        Assert.Single(_source.SubtitleCalls);
+        Assert.EndsWith("Dune (2024) [tmdbid-693134].strm", Assert.Single(first.Reprobe), StringComparison.Ordinal); // new subtitle: Home server must look again
+        Assert.False(second.Changed);
+        Assert.Empty(second.Reprobe);
+
+        _source.Answers["lea"] = new CatalogResult.Read([]);
+        await Run(Lea);
+        Assert.Empty(Files(".srt"));
+    }
+
+    [Fact]
+    public async Task Failed_subtitle_download_is_skipped_and_retried_next_sync()
+    {
+        _source.Answers["lea"] = new CatalogResult.Read([WithSubs(Movie("Dune", "693134", "l1"), EnSrt)]);
+
+        await Run(Lea); // download fails (null)
+        Assert.Empty(Files(".srt"));
+        Assert.Single(Files(".strm"));
+
+        _source.SubtitleTexts[("l1", 0)] = "hello";
+        await Run(Lea);
+        Assert.Single(Files(".srt"));
+    }
+
+    [Fact]
+    public async Task Image_subtitles_are_not_fetched_and_same_language_twice_keeps_both()
+    {
+        _source.Answers["lea"] = new CatalogResult.Read([WithSubs(
+            Movie("Dune", "693134", "l1"),
+            new ExternalSubtitle(0, "PGSSUB", "eng", false, false),
+            new ExternalSubtitle(1, "ass", "fra", false, false),
+            new ExternalSubtitle(2, "subrip", "fra", false, true))]);
+        _source.SubtitleTexts[("l1", 1)] = "a";
+        _source.SubtitleTexts[("l1", 2)] = "b";
+
+        await Run(Lea);
+
+        Assert.DoesNotContain(_source.SubtitleCalls, c => c.Index == 0);
+        Assert.Equal(["Dune (2024) [tmdbid-693134].fra.ass", "Dune (2024) [tmdbid-693134].fra.sdh.srt"], Files(".ass").Concat(Files(".srt")).Order().ToArray());
+    }
+
+    [Fact]
+    public async Task Second_identical_sync_changes_nothing()
+    {
+        _source.Answers["paul"] = new CatalogResult.Read([Movie("Dune", "693134", "p1")]);
+        await Run(Paul);
+
+        Assert.False((await Run(Paul)).Changed);
+    }
+}

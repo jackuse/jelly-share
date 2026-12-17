@@ -1,0 +1,198 @@
+namespace JellyShare.Core;
+
+/// <summary>Which kind of Jellyfin library a Circle library is.</summary>
+public enum LibraryKind
+{
+    Movies,
+    Shows,
+}
+
+/// <summary>A Circle library the Home server must have: its name, kind and folder.</summary>
+public sealed record CircleLibrary(string Name, LibraryKind Kind, string Path);
+
+/// <summary>What one Sync did.</summary>
+/// <param name="Reprobe">.strm files the Home server must probe again: their stream format may have changed (an owner's
+/// Circle bitrate cap changed) or they got new subtitle files, which the Home server only notices when it probes.</param>
+public sealed record SyncReport(
+    IReadOnlyDictionary<string, MemberStatus> Members,
+    int RemoteTitles,
+    IReadOnlyDictionary<LibraryKind, StrmChanges> Changes,
+    IReadOnlyList<string> Reprobe)
+{
+    /// <summary>True when a Circle library changed on disk and needs a library scan.</summary>
+    public bool Changed => Changes.Values.Any(c => c.Any);
+}
+
+/// <summary>
+/// One Sync: reads every Member's Catalog, applies the Member status rules
+/// (Offline keeps the last Catalog read, Revoked drops it at once), plans the Remote titles,
+/// and writes the Circle libraries and the Copy index. Knows nothing about Jellyfin itself.
+/// </summary>
+public sealed class CircleSync
+{
+    /// <summary>Path of the playback endpoint, relative to the Home server's own address.</summary>
+    public const string PlayRoute = "JellyShare/Play";
+
+    private readonly ICatalogSource _source;
+    private readonly string _dataFolder;
+    private readonly string _playbackBaseUrl;
+    private readonly CatalogCache _cache;
+
+    public CircleSync(ICatalogSource source, string circleRoot, string dataFolder, string playbackBaseUrl)
+    {
+        _source = source;
+        _dataFolder = dataFolder;
+        _playbackBaseUrl = playbackBaseUrl.TrimEnd('/');
+        _cache = new CatalogCache(Path.Combine(dataFolder, "catalogs"));
+        Libraries =
+        [
+            new CircleLibrary("Circle movies", LibraryKind.Movies, Path.Combine(circleRoot, CirclePlanner.MoviesFolder)),
+            new CircleLibrary("Circle shows", LibraryKind.Shows, Path.Combine(circleRoot, CirclePlanner.ShowsFolder)),
+        ];
+    }
+
+    /// <summary>The Circle libraries this Sync fills; the Home server must have one library per entry.</summary>
+    public IReadOnlyList<CircleLibrary> Libraries { get; }
+
+    public async Task<SyncReport> RunAsync(IEnumerable<Title> ownTitles, IEnumerable<Member> members, CancellationToken ct)
+    {
+        var memberList = members.ToList();
+        var statuses = new Dictionary<string, MemberStatus>(StringComparer.Ordinal);
+        var catalogs = new List<MemberCatalog>();
+        var capChanged = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var member in memberList)
+        {
+            var result = await _source.ReadAsync(member, ct).ConfigureAwait(false);
+            statuses[member.Name] = result.Status;
+            switch (result)
+            {
+                case CatalogResult.Read read:
+                    if (_cache.Load(member.Name) is { } previous && previous.BitrateCap != read.BitrateCap)
+                    {
+                        capChanged.Add(member.Name);
+                    }
+
+                    var catalog = new MemberCatalog(member.Name, read.Entries, read.BitrateCap);
+                    _cache.Save(catalog);
+                    catalogs.Add(catalog);
+                    break;
+                case CatalogResult.Offline when _cache.Load(member.Name) is { } cached:
+                    catalogs.Add(cached);
+                    break;
+                case CatalogResult.Revoked:
+                    _cache.Remove(member.Name);
+                    break;
+            }
+        }
+
+        _cache.Prune(memberList.Select(m => m.Name));
+
+        var plan = CirclePlanner.Plan(ownTitles, catalogs);
+        var entries = catalogs
+            .SelectMany(c => c.Entries.Select(e => (c.Member, Entry: e)))
+            .GroupBy(x => (x.Member, x.Entry.ItemId))
+            .ToDictionary(g => g.Key, g => g.First().Entry);
+        var byName = memberList.ToDictionary(m => m.Name, StringComparer.OrdinalIgnoreCase);
+        var changes = new Dictionary<LibraryKind, StrmChanges>();
+        var reprobe = new List<string>();
+        foreach (var library in Libraries)
+        {
+            var prefix = FolderOf(library.Kind) + "/";
+            var titles = plan.Where(t => t.RelativePath.StartsWith(prefix, StringComparison.Ordinal)).ToList();
+            var subtitles = SubtitleTargets(titles, prefix, entries);
+            reprobe.AddRange(plan
+                .Where(t => t.RelativePath.StartsWith(prefix, StringComparison.Ordinal) && t.Copies.Any(c => capChanged.Contains(c.Member)))
+                .Select(t => Path.GetFullPath(Path.Combine(library.Path, t.RelativePath[prefix.Length..]))));
+            var applied = StrmFolder.Apply(
+                library.Path,
+                titles.ToDictionary(t => t.RelativePath[prefix.Length..], t => $"{_playbackBaseUrl}/{PlayRoute}/{t.Key}\n"),
+                subtitles.Select(s => s.RelativePath));
+            var downloaded = await DownloadMissingAsync(library.Path, subtitles, byName, ct).ConfigureAwait(false);
+            changes[library.Kind] = applied with { Added = applied.Added + downloaded.Count };
+            reprobe.AddRange(downloaded.Select(t => Path.GetFullPath(Path.Combine(library.Path, t.StrmPath))));
+        }
+
+        CopyIndex.Write(_dataFolder, plan);
+        return new SyncReport(statuses, plan.Count, changes, reprobe.Distinct(StringComparer.Ordinal).ToList());
+    }
+
+    private sealed record SubtitleTarget(string RelativePath, string StrmPath, Copy Copy, ExternalSubtitle Subtitle);
+
+    /// <summary>
+    /// Subtitle files to have next to each .strm: the text subtitles of the title's first Copy (the one normally
+    /// played, so the timing matches), named the way Jellyfin recognises: Title.lang[.forced][.sdh].ext.
+    /// </summary>
+    private static List<SubtitleTarget> SubtitleTargets(
+        IEnumerable<RemoteTitle> titles, string prefix, IReadOnlyDictionary<(string Member, string ItemId), CatalogEntry> entries)
+    {
+        var targets = new List<SubtitleTarget>();
+        foreach (var title in titles)
+        {
+            var copy = title.Copies[0];
+            if (!entries.TryGetValue((copy.Member, copy.ItemId), out var entry) || entry.Subtitles is not { Count: > 0 } subs)
+            {
+                continue;
+            }
+
+            var stem = title.RelativePath[prefix.Length..^".strm".Length];
+            var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var sub in subs)
+            {
+                if (SubtitleExtension(sub.Codec) is not { } ext)
+                {
+                    continue; // image subtitles (PGS, VobSub) can't be fetched as text
+                }
+
+                var tags = (sub.Language is { Length: > 0 } lang ? "." + CirclePlanner.Safe(lang) : string.Empty)
+                           + (sub.IsForced ? ".forced" : string.Empty)
+                           + (sub.IsHearingImpaired ? ".sdh" : string.Empty);
+                var name = $"{stem}{tags}.{ext}";
+                if (!used.Add(name))
+                {
+                    name = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{stem}{tags}.{sub.Index}.{ext}");
+                    used.Add(name);
+                }
+
+                targets.Add(new SubtitleTarget(name, stem + ".strm", copy, sub));
+            }
+        }
+
+        return targets;
+    }
+
+    private static string? SubtitleExtension(string codec) => codec.ToLowerInvariant() switch
+    {
+        "subrip" or "srt" => "srt",
+        "ass" => "ass",
+        "ssa" => "ssa",
+        "webvtt" or "vtt" => "vtt",
+        _ => null,
+    };
+
+    /// <summary>Fetches subtitle files not on disk yet; a failed one is retried at the next Sync.</summary>
+    private async Task<List<SubtitleTarget>> DownloadMissingAsync(
+        string root, IEnumerable<SubtitleTarget> targets, IReadOnlyDictionary<string, Member> members, CancellationToken ct)
+    {
+        var downloaded = new List<SubtitleTarget>();
+        foreach (var target in targets)
+        {
+            var full = Path.Combine(root, target.RelativePath);
+            if (File.Exists(full) || !members.TryGetValue(target.Copy.Member, out var member))
+            {
+                continue;
+            }
+
+            if (await _source.ReadSubtitleAsync(member, target.Copy.ItemId, target.Subtitle, ct).ConfigureAwait(false) is { } text)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+                await File.WriteAllTextAsync(full, text, ct).ConfigureAwait(false);
+                downloaded.Add(target);
+            }
+        }
+
+        return downloaded;
+    }
+
+    private static string FolderOf(LibraryKind kind) => kind == LibraryKind.Movies ? CirclePlanner.MoviesFolder : CirclePlanner.ShowsFolder;
+}

@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>Jelly Share</title>
+</head>
+<body>
+<div id="JellyShareConfigPage" data-role="page" class="page type-interior pluginConfigurationPage" data-require="emby-input,emby-button">
+    <div data-role="content">
+        <div class="content-primary">
+            <h2>Jelly Share — Circle members</h2>
+            <p>Each Member creates a restricted Circle account for you on their Home server. Enter it here: the password is exchanged for a token and not stored.
+               Then run <b>Sync Circle</b> in Scheduled Tasks, or wait for the next Sync (every 6 h).</p>
+
+            <div id="jsMembers"></div>
+
+            <h3>Add a Member</h3>
+            <form id="jsAddForm">
+                <div class="inputContainer"><input is="emby-input" type="text" id="jsName" label="Member name" required /></div>
+                <div class="inputContainer"><input is="emby-input" type="url" id="jsUrl" label="Home server address (e.g. http://paul.tailnet.ts.net:8096)" required /></div>
+                <div class="inputContainer"><input is="emby-input" type="text" id="jsUser" label="Circle account user name" required /></div>
+                <div class="inputContainer"><input is="emby-input" type="password" id="jsPw" label="Circle account password" required /></div>
+                <button is="emby-button" type="submit" class="raised button-submit block"><span>Add Member</span></button>
+            </form>
+        </div>
+    </div>
+    <script type="text/javascript">
+        (function () {
+            const page = document.querySelector('#JellyShareConfigPage');
+            const api = (method, path, body) => ApiClient.ajax({
+                type: method, url: ApiClient.getUrl(path), dataType: method === 'GET' ? 'json' : undefined,
+                data: body ? JSON.stringify(body) : undefined, contentType: 'application/json'
+            });
+
+            function render() {
+                api('GET', 'JellyShare/Members').then(members => {
+                    const list = page.querySelector('#jsMembers');
+                    list.textContent = '';
+                    if (!members.length) { list.textContent = 'No Member yet.'; return; }
+                    for (const m of members) {
+                        const row = document.createElement('div');
+                        row.className = 'listItem';
+                        row.textContent = `${m.Name} — ${m.BaseUrl} (as ${m.UserName}) `;
+                        const del = document.createElement('button');
+                        del.setAttribute('is', 'emby-button');
+                        del.className = 'raised';
+                        del.textContent = 'Remove';
+                        del.onclick = () => api('DELETE', 'JellyShare/Members/' + encodeURIComponent(m.Name)).then(render);
+                        row.appendChild(del);
+                        list.appendChild(row);
+                    }
+                });
+            }
+
+            page.addEventListener('pageshow', render);
+            page.querySelector('#jsAddForm').addEventListener('submit', e => {
+                e.preventDefault();
+                Dashboard.showLoadingMsg();
+                api('POST', 'JellyShare/Members', {
+                    Name: page.querySelector('#jsName').value,
+                    BaseUrl: page.querySelector('#jsUrl').value,
+                    UserName: page.querySelector('#jsUser').value,
+                    Password: page.querySelector('#jsPw').value
+                }).then(() => { page.querySelector('#jsPw').value = ''; render(); },
+                        err => Dashboard.alert('Could not add this Member: check the address and the Circle account.'))
+                  .finally(() => Dashboard.hideLoadingMsg());
+            });
+        })();
+    </script>
+</div>
+</body>
+</html>

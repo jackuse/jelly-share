@@ -1,0 +1,140 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using JellyShare.Core;
+using Xunit;
+
+namespace JellyShare.Core.Tests;
+
+/// <summary>How MemberClient opens a Copy's stream on the owner's Home server, honouring the Circle bitrate cap.</summary>
+public class MemberClientStreamTests
+{
+    private sealed class Owner(long cap, bool directOk, HttpStatusCode infoStatus = HttpStatusCode.OK, HttpStatusCode streamStatus = HttpStatusCode.PartialContent)
+        : HttpMessageHandler
+    {
+        public List<HttpRequestMessage> Requests { get; } = [];
+
+        public List<string> Bodies { get; } = [];
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Requests.Add(request);
+            Bodies.Add(request.Content is null ? string.Empty : await request.Content.ReadAsStringAsync(ct));
+            var path = request.RequestUri!.AbsolutePath;
+            if (path.EndsWith("/Users/Me", StringComparison.Ordinal))
+            {
+                return Json("{\"Id\":\"cu\",\"Policy\":{\"RemoteClientBitrateLimit\":" + cap + "}}");
+            }
+
+            if (path.EndsWith("/PlaybackInfo", StringComparison.Ordinal))
+            {
+                return infoStatus != HttpStatusCode.OK
+                    ? new HttpResponseMessage(infoStatus)
+                    : Json(directOk
+                        ? """{"MediaSources":[{"Id":"ms1","SupportsDirectStream":true,"SupportsDirectPlay":true}],"PlaySessionId":"ps"}"""
+                        : """{"MediaSources":[{"Id":"ms1","SupportsDirectStream":false,"SupportsDirectPlay":false,"TranscodingUrl":"/videos/i1/master.m3u8?MediaSourceId=ms1&VideoBitrate=900000"}],"PlaySessionId":"ps"}""");
+            }
+
+            if (path.EndsWith("/master.m3u8", StringComparison.Ordinal))
+            {
+                return Text("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=900000\nmain.m3u8?MediaSourceId=ms1&VideoBitrate=900000\n");
+            }
+
+            if (path.EndsWith("/main.m3u8", StringComparison.Ordinal))
+            {
+                return Text("#EXTM3U\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXTINF:3.0,\nhls1/main/0.ts?ApiKey=tok\n#EXT-X-ENDLIST\n");
+            }
+
+            var res = new HttpResponseMessage(streamStatus) { Content = new ByteArrayContent([1, 2, 3]) };
+            res.Content.Headers.ContentType = new("video/x-matroska");
+            return res;
+        }
+
+        private static HttpResponseMessage Text(string body) => new(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/vnd.apple.mpegurl") };
+
+        private static HttpResponseMessage Json(string body) => new(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+    }
+
+    private static readonly Member Paul = new("paul", new Uri("http://paul:8096/"), "tok");
+
+    private static Task<CopyOpen> Open(Owner owner, string? range = "bytes=0-") =>
+        new MemberClient(new HttpClient(owner), "dev").OpenAsync(Paul, "i1", range, CancellationToken.None);
+
+    [Fact]
+    public async Task Under_the_cap_the_raw_file_is_streamed_with_the_range()
+    {
+        var owner = new Owner(cap: 0, directOk: true);
+
+        var opened = Assert.IsType<CopyOpen.Opened>(await Open(owner));
+
+        await using var stream = opened.Stream;
+        Assert.Equal(206, stream.StatusCode);
+        var get = owner.Requests[^1];
+        Assert.Equal("/Videos/i1/stream", get.RequestUri!.AbsolutePath);
+        Assert.Contains("static=true", get.RequestUri.Query, StringComparison.Ordinal);
+        Assert.Contains("mediaSourceId=ms1", get.RequestUri.Query, StringComparison.Ordinal);
+        Assert.Contains("ApiKey=tok", get.RequestUri.Query, StringComparison.Ordinal);
+        Assert.Equal("bytes=0-", get.Headers.Range!.ToString());
+    }
+
+    [Fact]
+    public async Task The_owners_cap_is_asked_for_in_playback_info()
+    {
+        var owner = new Owner(cap: 8_000_000, directOk: true);
+
+        await Open(owner);
+
+        var info = owner.Bodies[owner.Requests.FindIndex(r => r.RequestUri!.AbsolutePath.EndsWith("/PlaybackInfo", StringComparison.Ordinal))];
+        Assert.Equal(8_000_000, JsonDocument.Parse(info).RootElement.GetProperty("MaxStreamingBitrate").GetInt64());
+        // Subtitles are copied at Sync or travel inside the raw file: the owner must never burn one in,
+        // which it does for any subtitle it picks by default that the profile does not handle.
+        var subtitleProfiles = JsonDocument.Parse(info).RootElement.GetProperty("DeviceProfile").GetProperty("SubtitleProfiles")
+            .EnumerateArray().Select(p => (p.GetProperty("Format").GetString(), p.GetProperty("Method").GetString())).ToList();
+        Assert.Contains(("subrip", "External"), subtitleProfiles);
+        Assert.Contains(("pgssub", "Embed"), subtitleProfiles);
+    }
+
+    [Fact]
+    public async Task Over_the_cap_the_owners_hls_variant_playlist_is_returned()
+    {
+        var owner = new Owner(cap: 1_000_000, directOk: false);
+
+        var hls = Assert.IsType<CopyOpen.Hls>(await Open(owner));
+
+        Assert.Contains("hls1/main/0.ts", hls.Playlist, StringComparison.Ordinal);
+        Assert.Equal("/videos/i1/main.m3u8", hls.PlaylistUrl.AbsolutePath);
+        Assert.Contains(owner.Requests, r => r.RequestUri!.AbsolutePath == "/videos/i1/master.m3u8" && r.RequestUri.Query.Contains("ApiKey=tok", StringComparison.Ordinal));
+        var info = owner.Bodies[owner.Requests.FindIndex(r => r.RequestUri!.AbsolutePath.EndsWith("/PlaybackInfo", StringComparison.Ordinal))];
+        Assert.Contains("\"Protocol\":\"hls\"", info, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Open_path_adds_the_token_and_range_server_side()
+    {
+        var owner = new Owner(cap: 0, directOk: true);
+
+        var opened = Assert.IsType<CopyOpen.Opened>(await new MemberClient(new HttpClient(owner), "dev")
+            .OpenPathAsync(Paul, "videos/i1/hls1/main/0.ts?DeviceId=d", "bytes=0-", CancellationToken.None));
+
+        await using var stream = opened.Stream;
+        var get = owner.Requests[^1];
+        Assert.Equal("/videos/i1/hls1/main/0.ts", get.RequestUri!.AbsolutePath);
+        Assert.Contains("DeviceId=d", get.RequestUri.Query, StringComparison.Ordinal);
+        Assert.Contains("ApiKey=tok", get.RequestUri.Query, StringComparison.Ordinal);
+        Assert.Equal("bytes=0-", get.Headers.Range!.ToString());
+    }
+
+    [Fact]
+    public async Task Refused_playback_info_is_revoked()
+    {
+        var unavailable = Assert.IsType<CopyOpen.Unavailable>(await Open(new Owner(0, true, infoStatus: HttpStatusCode.Unauthorized)));
+        Assert.Equal(MemberStatus.Revoked, unavailable.Status);
+    }
+
+    [Fact]
+    public async Task Failing_stream_is_offline()
+    {
+        var unavailable = Assert.IsType<CopyOpen.Unavailable>(await Open(new Owner(0, true, streamStatus: HttpStatusCode.InternalServerError)));
+        Assert.Equal(MemberStatus.Offline, unavailable.Status);
+    }
+}
