@@ -135,4 +135,29 @@ public class CirclePlannerTests
     [InlineData("...", "Untitled")]
     [InlineData("Mission: Impossible", "Mission Impossible")]
     public void Names_are_safe_path_segments(string raw, string expected) => Assert.Equal(expected, CirclePlanner.Safe(raw));
+
+    // An owner's server that has not fetched metadata yet still names items after their folder, tags included.
+    [Fact]
+    public void Raw_folder_names_of_unrefreshed_items_do_not_repeat_the_year_and_id()
+    {
+        var plan = CirclePlanner.Plan([], [Catalog("paul", (Movie("Cosmos Laundromat (2015) [tmdbid-358332]", 2015, ("Tmdb", "358332")), "p1"))]);
+
+        Assert.Equal("movies/Cosmos Laundromat (2015) [tmdbid-358332]/Cosmos Laundromat (2015) [tmdbid-358332].strm", Assert.Single(plan).RelativePath);
+    }
+
+    [Fact]
+    public void Raw_series_folder_names_do_not_repeat_the_year_and_id()
+    {
+        var plan = CirclePlanner.Plan([], [Catalog("paul", (Ep("Silo (2023) [tvdbid-403245]", 2023, 1, 2, ("Tvdb", "403245")), "p1"))]);
+
+        Assert.Equal("shows/Silo (2023) [tvdbid-403245]/Season 01/Silo S01E02.strm", Assert.Single(plan).RelativePath);
+    }
+
+    [Fact]
+    public void A_year_that_is_part_of_the_title_is_kept()
+    {
+        var plan = CirclePlanner.Plan([], [Catalog("paul", (Movie("Blade Runner 2049", 2017, ("Tmdb", "335984")), "p1"))]);
+
+        Assert.Equal("movies/Blade Runner 2049 (2017) [tmdbid-335984]/Blade Runner 2049 (2017) [tmdbid-335984].strm", Assert.Single(plan).RelativePath);
+    }
 }

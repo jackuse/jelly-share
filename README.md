@@ -4,6 +4,7 @@ A Jellyfin plugin that lets friends, each running their own Jellyfin server, see
 
 The viewer's server lists the other Members' titles in its *Circle libraries* (as `.strm` files) and relays playback from the owner's server. The design, decisions and vocabulary live in:
 
+- [`docs/install.md`](docs/install.md): **how to install and use it**, with screenshots.
 - [`docs/design.md`](docs/design.md): how it works, delivery order, what is left.
 - [`GLOSSARY.md`](GLOSSARY.md): domain terms (Circle, Member, Copy, Remote title, Sync…).
 - [`docs/adr/`](docs/adr/): architecture decisions.
@@ -38,6 +39,16 @@ Output path is inside the container, so `/repo/build/plugin` lands in `build/plu
 
 To install it by hand, copy those two files into `<jellyfin config>/plugins/JellyShare_0.1.0.0/` and restart Jellyfin.
 
+## Release
+
+```bash
+./scripts/release.sh https://example.org/jellyshare "What changed."
+```
+
+Builds `build/release/jellyshare_<version>.zip` (the two dlls) and `build/release/manifest.json`, a Jellyfin plugin repository that lists it with its MD5 checksum. The first argument is the address the `build/release/` folder will be served from. The version comes from `<AssemblyVersion>` in the plugin's `.csproj`; bump it before each release. An existing `manifest.json` keeps its older versions.
+
+Upload both files to that address. Users then add `<address>/manifest.json` under **Dashboard → Plugins → Repositories** (see [docs/install.md](docs/install.md)).
+
 ## Unit tests
 
 ```bash
@@ -46,12 +57,13 @@ To install it by hand, copy those two files into `<jellyfin config>/plugins/Jell
 
 ## Test servers
 
-Two Jellyfin servers on one podman network:
+Three Jellyfin servers on one podman network:
 
 | Server | Role | URL |
 |--------|------|-----|
-| `jelly-a` | viewer (the plugin runs here) | http://localhost:18096 |
-| `jelly-b` | owner (its catalog is shared) | http://localhost:18097 |
+| `jelly-a` | viewer (the plugin runs here) | http://localhost:18096 (also publishes 18099 → 8099, for the non-default port test) |
+| `jelly-b` | owner (`bob` in the tests) | http://localhost:18097 |
+| `jelly-c` | second owner (`carol`): a second Copy of one title, plus one of its own | http://localhost:18098 |
 
 Create and initialise them with one command:
 
@@ -59,7 +71,7 @@ Create and initialise them with one command:
 ./tests/integration/env.sh          # or: env.sh up
 ```
 
-It creates the two containers if they are not running, waits until both answer, then runs `spikes/01-forced-relay/setup.py`. That script completes the startup wizard and creates the libraries and the test accounts: `admin` and `viewer` on A, `admin` and the Circle account `circle-a` on B. The shared test password is defined in it. It is safe to rerun: running servers are kept, and the setup skips what already exists.
+It creates the three containers if they are not running, waits until both answer, then runs `spikes/01-forced-relay/setup.py`. That script completes the startup wizard and creates the libraries and the test accounts: `admin` and `viewer` on A, `admin` and the Circle account `circle-a` on B. The shared test password is defined in it. It is safe to rerun: running servers are kept, and the setup skips what already exists.
 
 Server data and media go to `spikes/01-forced-relay/{data,media}/`, which git ignores.
 
@@ -78,11 +90,21 @@ grep -E "FAIL|ALL" "${TMPDIR:-/tmp}/int.log"
 
 `sync.sh` does everything, in this order:
 1. Runs `env.sh up`, so the servers are created and initialised if needed.
-2. Generates the test clips on B, plus one on A that must not show up as a Remote title.
+2. Generates the test clips on B and C, plus one on A that must not show up as a Remote title.
 3. Builds the plugin, installs it on A and restarts A.
-4. Runs `sync_check.py`, which drives both servers through the REST API. It prints `PASS`/`FAIL` for each check, then `ALL PASSED`, or exits 1.
+4. Runs `sync_check.py`, which drives the servers through the REST API. It prints `PASS`/`FAIL` for each check, then `ALL PASSED`, or exits 1. It works on freshly reset servers too.
 
-**Known issue:** right after `env.sh reset`, the first run fails at "A indexed 4 Remote titles". The Sync writes the `.strm` files and creates the Circle libraries, but the library scan it queues does not index them. The second run passes.
+What it covers: the Sync and deduplication, subtitles, revoked and re-added accounts, relayed playback under and over the cap, the config page API, two owners with fallback when one is offline, removing a Member, a playback address set by hand, A on a non-default HTTP port, a restart in the middle of a Sync, a first Sync during a library scan, and a 12 Mbit/s file relayed raw when there is no cap. It takes about 6 minutes.
+
+```bash
+./tests/integration/release.sh
+```
+
+`release.sh` builds the release, serves `build/release/` from a `jshare-repo` container on the test network, adds that repository to B, installs Jelly Share from the catalog, checks it is Active after a restart, then uninstalls it. About 1 minute.
+
+`spikes/03-probe-load/run.py` measures how long A takes to probe N new Remote titles and what B sends for it ([docs/spikes/03-probe-load.md](docs/spikes/03-probe-load.md)).
+
+The unit tests include a scale test: two Members with 12,000 Remote titles between them (the timings are printed with `--logger "console;verbosity=detailed"`).
 
 ## Notes
 

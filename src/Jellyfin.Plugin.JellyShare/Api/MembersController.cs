@@ -21,13 +21,55 @@ public class MembersController : ControllerBase
 
     public sealed record NewMember([Required] string Name, [Required] string BaseUrl, [Required] string UserName, [Required] string Password);
 
-    public sealed record MemberView(string Name, string BaseUrl, string UserName);
+    /// <summary>A Member as the config page shows it. Status fields come from the last Sync; null before the first one.</summary>
+    public sealed record MemberView(
+        string Name,
+        string BaseUrl,
+        string UserName,
+        string? Status = null,
+        string? Reason = null,
+        int? Titles = null,
+        long? BitrateCap = null,
+        DateTimeOffset? LastReachable = null);
+
+    /// <summary>Result of asking a Member for their Catalog right now.</summary>
+    public sealed record CheckView(string Status, string? Reason, int? Titles, long? BitrateCap);
 
     [HttpGet]
-    public ActionResult<IEnumerable<MemberView>> List() =>
-        Ok(Config.Members.Select(m => new MemberView(m.Name, m.BaseUrl, m.UserName)));
+    public ActionResult<IEnumerable<MemberView>> List()
+    {
+        var state = CircleState.Load(Plugin.Instance!.DataFolderPath).Members;
+        return Ok(Config.Members.Select(m => View(m, state.GetValueOrDefault(m.Name))));
+    }
 
-    /// <summary>Logs in with the Circle account the Member created for us, and keeps only the token.</summary>
+    /// <summary>Asks the Member for their Catalog now, without changing anything.</summary>
+    [HttpPost("{name}/Check")]
+    public async Task<ActionResult<CheckView>> Check(string name, CancellationToken ct)
+    {
+        var m = Config.Members.FirstOrDefault(x => string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase));
+        if (m is null)
+        {
+            return NotFound();
+        }
+
+        var member = new Member(m.Name, new Uri(m.BaseUrl.EndsWith('/') ? m.BaseUrl : m.BaseUrl + "/"), m.Token);
+        var result = await new MemberClient(_http.CreateClient(), Config.DeviceId).ReadAsync(member, ct).ConfigureAwait(false);
+        return Ok(result switch
+        {
+            CatalogResult.Read read => new CheckView(nameof(MemberStatus.Reachable), null, read.Entries.Count, read.BitrateCap),
+            CatalogResult.Offline offline => new CheckView(nameof(MemberStatus.Offline), offline.Reason, null, null),
+            CatalogResult.Revoked revoked => new CheckView(nameof(MemberStatus.Revoked), revoked.Reason, null, null),
+            _ => throw new InvalidOperationException("Unknown Catalog result"),
+        });
+    }
+
+    private static MemberView View(MemberConfig m, MemberState? s) =>
+        new(m.Name, m.BaseUrl, m.UserName, s?.Status.ToString(), s?.Reason, s?.Titles, s?.BitrateCap, s?.LastReachable);
+
+    /// <summary>
+    /// Logs in with the Circle account the Member created for us, and keeps only the token. Adding a Member who is
+    /// already there replaces them: that is how new credentials are entered after a Revoked account is re-enabled.
+    /// </summary>
     [HttpPost]
     public async Task<ActionResult<MemberView>> Add([FromBody] NewMember member, CancellationToken ct)
     {
@@ -47,7 +89,7 @@ public class MembersController : ControllerBase
         Config.Members.RemoveAll(m => string.Equals(m.Name, member.Name, StringComparison.OrdinalIgnoreCase));
         Config.Members.Add(new MemberConfig { Name = member.Name, BaseUrl = baseUrl, UserName = member.UserName, Token = session.Token });
         Plugin.Instance!.SaveConfiguration();
-        return Ok(new MemberView(member.Name, baseUrl, member.UserName));
+        return Ok(View(Config.Members[^1], null));
     }
 
     /// <summary>Removes a Member; their titles disappear at the next Sync.</summary>

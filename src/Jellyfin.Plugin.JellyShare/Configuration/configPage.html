@@ -5,66 +5,320 @@
     <title>Jelly Share</title>
 </head>
 <body>
+<!--
+  Three views in one plugin page, styled like Dashboard > Users: the Member cards, one Member's detail, and the
+  "Add a Member" form. Never write a dollar sign followed by a brace in this file: jellyfin-web treats it as a
+  translation key and rewrites it before the script runs.
+-->
 <div id="JellyShareConfigPage" data-role="page" class="page type-interior pluginConfigurationPage" data-require="emby-input,emby-button">
+    <style>
+        #JellyShareConfigPage .js-view.hide { display: none; }
+        #JellyShareConfigPage .js-cards { display: flex; flex-wrap: wrap; margin: 0 -0.6em; }
+        #JellyShareConfigPage .js-cards .card { width: 10.5em; }
+        #JellyShareConfigPage .js-status { display: inline-flex; align-items: center; gap: 0.4em; }
+        #JellyShareConfigPage .js-dot { width: 0.7em; height: 0.7em; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+        #JellyShareConfigPage .js-Reachable { background: #43a047; }
+        #JellyShareConfigPage .js-Offline { background: #fb8c00; }
+        #JellyShareConfigPage .js-Revoked { background: #e53935; }
+        #JellyShareConfigPage .js-Unknown { background: #757575; }
+        #JellyShareConfigPage .js-badge { position: absolute; top: 0.5em; right: 0.5em; width: 0.9em; height: 0.9em; border-radius: 50%; border: 2px solid rgba(0,0,0,.4); }
+        #JellyShareConfigPage .js-facts { display: grid; grid-template-columns: max-content 1fr; gap: 0.6em 2em; margin: 1em 0 1.5em; }
+        #JellyShareConfigPage .js-facts dt { opacity: 0.7; }
+        #JellyShareConfigPage .js-facts dd { margin: 0; }
+        #JellyShareConfigPage .js-toolbar { display: flex; gap: 0.8em; flex-wrap: wrap; align-items: center; }
+        #JellyShareConfigPage .js-summary { opacity: 0.8; margin: 0.2em 0 1.4em; }
+        #JellyShareConfigPage .js-back { margin-right: 0.5em; }
+        #JellyShareConfigPage .js-danger { background: #c62828 !important; color: #fff !important; }
+        #JellyShareConfigPage .js-check { margin-top: 0.8em; min-height: 1.4em; }
+        #JellyShareConfigPage form { max-width: 54em; }
+        #JellyShareConfigPage .js-toolbar .material-icons { margin-right: 0.4em; }
+    </style>
     <div data-role="content">
         <div class="content-primary">
-            <h2>Jelly Share — Circle members</h2>
-            <p>Each Member creates a restricted Circle account for you on their Home server. Enter it here: the password is exchanged for a token and not stored.
-               Then run <b>Sync Circle</b> in Scheduled Tasks, or wait for the next Sync (every 6 h).</p>
 
-            <div id="jsMembers"></div>
+            <!-- View 1: Member cards -->
+            <div class="js-view" data-view="list">
+                <div class="verticalSection">
+                    <div class="sectionTitleContainer flex align-items-center">
+                        <h2 class="sectionTitle">Circle members</h2>
+                        <button is="emby-button" type="button" class="fab submit sectionTitleButton emby-button js-add" title="Add a Member">
+                            <span class="material-icons add" aria-hidden="true"></span>
+                        </button>
+                    </div>
+                    <div class="js-toolbar">
+                        <div class="js-summary">No Sync yet.</div>
+                        <button is="emby-button" type="button" class="raised emby-button js-sync"><span class="material-icons sync" aria-hidden="true"></span><span>Sync now</span></button>
+                    </div>
+                    <div class="js-cards"></div>
+                    <p class="js-empty hide">No Member yet. Press <b>+</b> to add the first friend of your Circle.</p>
+                </div>
 
-            <h3>Add a Member</h3>
-            <form id="jsAddForm">
-                <div class="inputContainer"><input is="emby-input" type="text" id="jsName" label="Member name" required /></div>
-                <div class="inputContainer"><input is="emby-input" type="url" id="jsUrl" label="Home server address (e.g. http://paul.tailnet.ts.net:8096)" required /></div>
-                <div class="inputContainer"><input is="emby-input" type="text" id="jsUser" label="Circle account user name" required /></div>
-                <div class="inputContainer"><input is="emby-input" type="password" id="jsPw" label="Circle account password" required /></div>
-                <button is="emby-button" type="submit" class="raised button-submit block"><span>Add Member</span></button>
-            </form>
+                <div class="verticalSection" style="margin-top: 2.5em;">
+                    <h2 class="sectionTitle">Settings</h2>
+                    <form class="js-settings">
+                        <div class="inputContainer">
+                            <input is="emby-input" type="url" class="js-playback" label="Playback address" placeholder="Automatic" />
+                            <div class="fieldDescription js-playback-help"></div>
+                        </div>
+                        <button is="emby-button" type="submit" class="raised button-submit block"><span>Save</span></button>
+                    </form>
+                </div>
+            </div>
+
+            <!-- View 2: one Member -->
+            <div class="js-view hide" data-view="detail">
+                <div class="sectionTitleContainer flex align-items-center">
+                    <button is="paper-icon-button-light" type="button" class="paper-icon-button-light js-back" title="Back"><span class="material-icons arrow_back" aria-hidden="true"></span></button>
+                    <h2 class="sectionTitle js-d-name"></h2>
+                </div>
+                <dl class="js-facts">
+                    <dt>Status</dt><dd class="js-d-status"></dd>
+                    <dt>Titles shared</dt><dd class="js-d-titles"></dd>
+                    <dt>Bitrate cap</dt><dd class="js-d-cap"></dd>
+                    <dt>Last reachable</dt><dd class="js-d-seen"></dd>
+                    <dt>Home server</dt><dd class="js-d-url"></dd>
+                    <dt>Circle account</dt><dd class="js-d-user"></dd>
+                </dl>
+                <div class="js-toolbar">
+                    <button is="emby-button" type="button" class="raised emby-button js-checknow"><span class="material-icons network_check" aria-hidden="true"></span><span>Check now</span></button>
+                    <button is="emby-button" type="button" class="raised emby-button js-danger js-remove"><span class="material-icons delete" aria-hidden="true"></span><span>Remove from the Circle</span></button>
+                </div>
+                <div class="js-check"></div>
+
+                <h3 style="margin-top: 2em;">Update the Circle account</h3>
+                <p class="fieldDescription">If the Member re-enabled or recreated your Circle account, enter its password again. The token is replaced; the password is not stored.</p>
+                <form class="js-relogin">
+                    <div class="inputContainer"><input is="emby-input" type="text" class="js-r-user" label="Circle account user name" required /></div>
+                    <div class="inputContainer"><input is="emby-input" type="password" class="js-r-pw" label="Circle account password" required /></div>
+                    <button is="emby-button" type="submit" class="raised button-submit block"><span>Log in again</span></button>
+                </form>
+            </div>
+
+            <!-- View 3: add a Member -->
+            <div class="js-view hide" data-view="add">
+                <div class="sectionTitleContainer flex align-items-center">
+                    <button is="paper-icon-button-light" type="button" class="paper-icon-button-light js-back" title="Back"><span class="material-icons arrow_back" aria-hidden="true"></span></button>
+                    <h2 class="sectionTitle">Add a Member</h2>
+                </div>
+                <p class="fieldDescription">Your friend first creates a restricted <b>Circle account</b> for you on their Jellyfin and shares their server with you on Tailscale. Enter what they sent you: the password is exchanged for a token and not stored.</p>
+                <form class="js-addform">
+                    <div class="inputContainer"><input is="emby-input" type="text" class="js-a-name" label="Member name" required />
+                        <div class="fieldDescription">A label for this friend, shown on their card.</div></div>
+                    <div class="inputContainer"><input is="emby-input" type="url" class="js-a-url" label="Home server address" placeholder="http://paul.tailnet.ts.net:8096" required />
+                        <div class="fieldDescription">Their Tailscale address, with the port.</div></div>
+                    <div class="inputContainer"><input is="emby-input" type="text" class="js-a-user" label="Circle account user name" required /></div>
+                    <div class="inputContainer"><input is="emby-input" type="password" class="js-a-pw" label="Circle account password" required /></div>
+                    <button is="emby-button" type="submit" class="raised button-submit block"><span>Add Member</span></button>
+                    <button is="emby-button" type="button" class="raised button-cancel block js-back"><span>Cancel</span></button>
+                </form>
+            </div>
+
         </div>
     </div>
     <script type="text/javascript">
         (function () {
             const page = document.querySelector('#JellyShareConfigPage');
+            const q = sel => page.querySelector(sel);
+            let members = [];
+            let current = null;
+
+            // Every call answers JSON except DELETE and Sync, which answer an empty body.
             const api = (method, path, body) => ApiClient.ajax({
-                type: method, url: ApiClient.getUrl(path), dataType: method === 'GET' ? 'json' : undefined,
+                type: method, url: ApiClient.getUrl(path), dataType: method === 'DELETE' || path === 'JellyShare/Sync' ? undefined : 'json',
                 data: body ? JSON.stringify(body) : undefined, contentType: 'application/json'
             });
+            const alertMsg = text => (window.Dashboard && Dashboard.alert) ? Dashboard.alert(text) : window.alert(text);
+            const loading = on => window.Dashboard && (on ? Dashboard.showLoadingMsg() : Dashboard.hideLoadingMsg());
 
-            function render() {
-                api('GET', 'JellyShare/Members').then(members => {
-                    const list = page.querySelector('#jsMembers');
-                    list.textContent = '';
-                    if (!members.length) { list.textContent = 'No Member yet.'; return; }
-                    for (const m of members) {
-                        const row = document.createElement('div');
-                        row.className = 'listItem';
-                        row.textContent = `${m.Name} — ${m.BaseUrl} (as ${m.UserName}) `;
-                        const del = document.createElement('button');
-                        del.setAttribute('is', 'emby-button');
-                        del.className = 'raised';
-                        del.textContent = 'Remove';
-                        del.onclick = () => api('DELETE', 'JellyShare/Members/' + encodeURIComponent(m.Name)).then(render);
-                        row.appendChild(del);
-                        list.appendChild(row);
+            function ago(iso) {
+                if (!iso) { return 'never'; }
+                const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+                if (s < 90) { return 'just now'; }
+                if (s < 5400) { return Math.round(s / 60) + ' minutes ago'; }
+                if (s < 129600) { return Math.round(s / 3600) + ' hours ago'; }
+                return Math.round(s / 86400) + ' days ago';
+            }
+            function mbps(bps) { return bps ? (bps / 1000000).toLocaleString(undefined, { maximumFractionDigits: 1 }) + ' Mbps' : 'none'; }
+            const labels = { Reachable: 'Online', Offline: 'Offline', Revoked: 'Access revoked', Unknown: 'Not synced yet' };
+            function statusOf(m) { return m.Status || 'Unknown'; }
+            function statusLine(m) {
+                const st = statusOf(m);
+                if (st === 'Reachable') { return 'Online · ' + m.Titles + ' titles'; }
+                if (st === 'Offline') { return 'Offline · ' + m.Titles + ' titles'; }
+                if (st === 'Revoked') { return 'Access revoked'; }
+                return 'Not synced yet';
+            }
+            function statusNode(st, text) {
+                const span = document.createElement('span');
+                span.className = 'js-status';
+                const dot = document.createElement('span');
+                dot.className = 'js-dot js-' + st;
+                span.appendChild(dot);
+                span.appendChild(document.createTextNode(text));
+                return span;
+            }
+
+            function show(view) {
+                page.querySelectorAll('.js-view').forEach(v => v.classList.toggle('hide', v.getAttribute('data-view') !== view));
+                window.scrollTo(0, 0);
+            }
+
+            function card(m, index) {
+                const st = statusOf(m);
+                const el = document.createElement('div');
+                el.className = 'card squareCard scalableCard squareCard-scalable';
+                el.setAttribute('data-member', m.Name);
+                const box = document.createElement('div');
+                box.className = 'cardBox visualCardBox';
+                const scal = document.createElement('div');
+                scal.className = 'cardScalable visualCardBox-cardScalable';
+                const pad = document.createElement('div');
+                pad.className = 'cardPadder cardPadder-square';
+                const content = document.createElement('button');
+                content.type = 'button';
+                content.className = 'cardContent emby-button js-open';
+                content.style.cssText = 'border:0;padding:0;width:100%;cursor:pointer;';
+                const img = document.createElement('div');
+                img.className = 'cardImage defaultCardBackground defaultCardBackground' + ((index % 5) + 1) + ' flex align-items-center justify-content-center';
+                const icon = document.createElement('span');
+                icon.className = 'material-icons cardImageIcon dns';
+                img.appendChild(icon);
+                const badge = document.createElement('span');
+                badge.className = 'js-badge js-' + st;
+                badge.title = labels[st];
+                img.appendChild(badge);
+                content.appendChild(img);
+                scal.appendChild(pad);
+                scal.appendChild(content);
+                const footer = document.createElement('div');
+                footer.className = 'cardFooter visualCardBox-cardFooter';
+                const name = document.createElement('div');
+                name.className = 'cardText';
+                name.textContent = m.Name;
+                const sub = document.createElement('div');
+                sub.className = 'cardText cardText-secondary';
+                sub.textContent = statusLine(m);
+                footer.appendChild(name);
+                footer.appendChild(sub);
+                box.appendChild(scal);
+                box.appendChild(footer);
+                el.appendChild(box);
+                content.addEventListener('click', () => openDetail(m.Name));
+                return el;
+            }
+
+            function renderList() {
+                const cards = q('.js-cards');
+                cards.textContent = '';
+                members.forEach((m, i) => cards.appendChild(card(m, i)));
+                q('.js-empty').classList.toggle('hide', members.length > 0);
+            }
+
+            function renderSettings(s) {
+                q('.js-summary').textContent = s.LastSync
+                    ? 'Last Sync ' + ago(s.LastSync) + ' · ' + s.RemoteTitles + ' Remote titles' + (s.SyncRunning ? ' · Sync running…' : '')
+                    : (s.SyncRunning ? 'Sync running…' : 'No Sync yet.');
+                q('.js-playback').value = s.PlaybackBaseUrl || '';
+                q('.js-playback-help').textContent = 'How this server reaches its own Jelly Share endpoint; written into every Circle title. '
+                    + 'Leave empty for automatic (now: ' + s.EffectivePlaybackBaseUrl + '). A change applies at the next Sync.';
+            }
+
+            function load() {
+                return Promise.all([api('GET', 'JellyShare/Members'), api('GET', 'JellyShare/Settings')]).then(([m, s]) => {
+                    members = m;
+                    renderList();
+                    renderSettings(s);
+                    if (current) {
+                        const still = members.find(x => x.Name === current);
+                        if (still) { fillDetail(still); } else { current = null; show('list'); }
                     }
                 });
             }
 
-            page.addEventListener('pageshow', render);
-            page.querySelector('#jsAddForm').addEventListener('submit', e => {
+            function fillDetail(m) {
+                const st = statusOf(m);
+                q('.js-d-name').textContent = m.Name;
+                const status = q('.js-d-status');
+                status.textContent = '';
+                status.appendChild(statusNode(st, labels[st] + (m.Reason ? ' (' + m.Reason + ')' : '')));
+                q('.js-d-titles').textContent = m.Titles == null ? '—' : String(m.Titles);
+                q('.js-d-cap').textContent = m.Status ? mbps(m.BitrateCap) : '—';
+                q('.js-d-seen').textContent = ago(m.LastReachable);
+                q('.js-d-url').textContent = m.BaseUrl;
+                q('.js-d-user').textContent = m.UserName;
+                q('.js-r-user').value = m.UserName;
+                q('.js-r-pw').value = '';
+            }
+
+            function openDetail(name) {
+                const m = members.find(x => x.Name === name);
+                if (!m) { return; }
+                current = name;
+                q('.js-check').textContent = '';
+                fillDetail(m);
+                show('detail');
+            }
+
+            function backToList() { current = null; show('list'); }
+
+            function addMember(name, url, user, pw) {
+                loading(true);
+                return api('POST', 'JellyShare/Members', { Name: name, BaseUrl: url, UserName: user, Password: pw })
+                    .finally(() => loading(false));
+            }
+
+            page.querySelectorAll('.js-back').forEach(b => b.addEventListener('click', backToList));
+            q('.js-add').addEventListener('click', () => { q('.js-addform').reset(); show('add'); });
+
+            q('.js-addform').addEventListener('submit', e => {
                 e.preventDefault();
-                Dashboard.showLoadingMsg();
-                api('POST', 'JellyShare/Members', {
-                    Name: page.querySelector('#jsName').value,
-                    BaseUrl: page.querySelector('#jsUrl').value,
-                    UserName: page.querySelector('#jsUser').value,
-                    Password: page.querySelector('#jsPw').value
-                }).then(() => { page.querySelector('#jsPw').value = ''; render(); },
-                        err => Dashboard.alert('Could not add this Member: check the address and the Circle account.'))
-                  .finally(() => Dashboard.hideLoadingMsg());
+                addMember(q('.js-a-name').value.trim(), q('.js-a-url').value.trim(), q('.js-a-user').value.trim(), q('.js-a-pw').value)
+                    .then(() => { q('.js-a-pw').value = ''; return load(); })
+                    .then(() => { backToList(); alertMsg('Member added. Their titles appear after the next Sync: press Sync now.'); },
+                          () => alertMsg('Could not add this Member: check the address and the Circle account.'));
             });
+
+            q('.js-relogin').addEventListener('submit', e => {
+                e.preventDefault();
+                const m = members.find(x => x.Name === current);
+                addMember(m.Name, m.BaseUrl, q('.js-r-user').value.trim(), q('.js-r-pw').value)
+                    .then(() => load())
+                    .then(() => alertMsg('Logged in again. Press Sync now to bring their titles back.'),
+                          () => alertMsg('Could not log in with this account.'));
+            });
+
+            q('.js-checknow').addEventListener('click', () => {
+                const out = q('.js-check');
+                out.textContent = 'Checking…';
+                api('POST', 'JellyShare/Members/' + encodeURIComponent(current) + '/Check').then(r => {
+                    out.textContent = '';
+                    const text = r.Status === 'Reachable'
+                        ? 'Online now: ' + r.Titles + ' titles, bitrate cap ' + mbps(r.BitrateCap) + '.'
+                        : labels[r.Status] + ' now' + (r.Reason ? ': ' + r.Reason : '') + '.';
+                    out.appendChild(statusNode(r.Status, text));
+                }, () => { out.textContent = 'The check failed.'; });
+            });
+
+            q('.js-remove').addEventListener('click', () => {
+                if (!window.confirm('Remove ' + current + ' from the Circle? Their titles disappear at the next Sync.')) { return; }
+                api('DELETE', 'JellyShare/Members/' + encodeURIComponent(current)).then(() => { backToList(); return load(); });
+            });
+
+            q('.js-sync').addEventListener('click', () => {
+                api('POST', 'JellyShare/Sync').then(() => {
+                    alertMsg('Sync started. It takes a few seconds, then Jellyfin scans the Circle libraries.');
+                    setTimeout(load, 3000);
+                });
+            });
+
+            q('.js-settings').addEventListener('submit', e => {
+                e.preventDefault();
+                api('POST', 'JellyShare/Settings', { PlaybackBaseUrl: q('.js-playback').value.trim() })
+                    .then(s => { renderSettings(s); alertMsg('Saved. The Circle titles are updated at the next Sync.'); },
+                          () => alertMsg('The playback address must be an http:// or https:// URL, or empty.'));
+            });
+
+            page.addEventListener('pageshow', () => { backToList(); load(); });
         })();
     </script>
 </div>

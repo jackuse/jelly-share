@@ -8,7 +8,7 @@ namespace JellyShare.Core;
 /// Rules (docs/design.md): one entry per title; the Member's own Copy hides the Remote title;
 /// series are merged per episode; titles without TMDB/IMDB/TVDB identity are skipped.
 /// </summary>
-public static class CirclePlanner
+public static partial class CirclePlanner
 {
     public const string MoviesFolder = "movies";
     public const string ShowsFolder = "shows";
@@ -68,7 +68,7 @@ public static class CirclePlanner
     private static string MoviePath(Title movie)
     {
         var (provider, id) = TitleKeys.MovieId(movie)!.Value;
-        var folder = $"{Safe(movie.Name)}{YearSuffix(movie.Year)} [{provider.ToLowerInvariant()}id-{id}]";
+        var folder = $"{Safe(WithoutTags(movie.Name))}{YearSuffix(movie.Year)} [{provider.ToLowerInvariant()}id-{id}]";
         return $"{MoviesFolder}/{folder}/{folder}.strm";
     }
 
@@ -102,7 +102,7 @@ public static class CirclePlanner
         var folders = new Dictionary<string, (string Folder, string Name)>(StringComparer.Ordinal);
         foreach (var g in list.GroupBy(x => groups.Find(x.Ids[0]), StringComparer.Ordinal))
         {
-            var name = Safe(g.First().Episode.SeriesName ?? g.First().Episode.Name);
+            var name = Safe(WithoutTags(g.First().Episode.SeriesName ?? g.First().Episode.Name));
             var year = g.First().Episode.SeriesYear;
             var bestId = g.SelectMany(x => x.Ids).OrderBy(id => id.StartsWith("tvdb:", StringComparison.Ordinal) ? 0 : id.StartsWith("tmdb:", StringComparison.Ordinal) ? 1 : 2)
                 .ThenBy(id => id, StringComparer.Ordinal).First();
@@ -151,6 +151,17 @@ public static class CirclePlanner
     }
 
     private static string YearSuffix(int? year) => year is { } y ? string.Create(CultureInfo.InvariantCulture, $" ({y})") : string.Empty;
+
+    /// <summary>
+    /// Drops the trailing " (2015)" and " [tmdbid-358332]" tags a Jellyfin item keeps in its name until its metadata is
+    /// fetched (the name is then the folder name). Without this the year and id appear twice, and the .strm is renamed,
+    /// losing watch progress, once the owner's server fetches the real name.
+    /// </summary>
+    internal static string WithoutTags(string name) =>
+        TrailingTag().Replace(name, string.Empty).Trim() is { Length: > 0 } bare ? bare : name;
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"(\s*(\(\d{4}\)|\[[^\[\]]*\]))+\s*$")]
+    private static partial System.Text.RegularExpressions.Regex TrailingTag();
 
     /// <summary>Makes a name safe as a single path segment on Linux and Windows.</summary>
     internal static string Safe(string name)

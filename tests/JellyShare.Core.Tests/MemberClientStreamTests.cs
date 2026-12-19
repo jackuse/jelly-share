@@ -95,6 +95,22 @@ public class MemberClientStreamTests
     }
 
     [Fact]
+    public async Task Without_a_cap_no_bitrate_limit_reaches_the_owner()
+    {
+        // Jellyfin's DeviceProfile defaults MaxStreamingBitrate and MaxStaticBitrate to 8 Mbit/s: left out,
+        // the owner transcodes every file above that even though the Circle account has no cap.
+        var owner = new Owner(cap: 0, directOk: true);
+
+        await Open(owner);
+
+        var info = JsonDocument.Parse(owner.Bodies[owner.Requests.FindIndex(r => r.RequestUri!.AbsolutePath.EndsWith("/PlaybackInfo", StringComparison.Ordinal))]).RootElement;
+        Assert.True(info.GetProperty("MaxStreamingBitrate").GetInt64() >= 1_000_000_000);
+        var profile = info.GetProperty("DeviceProfile");
+        Assert.True(profile.GetProperty("MaxStreamingBitrate").GetInt64() >= 1_000_000_000);
+        Assert.True(profile.GetProperty("MaxStaticBitrate").GetInt64() >= 1_000_000_000);
+    }
+
+    [Fact]
     public async Task Over_the_cap_the_owners_hls_variant_playlist_is_returned()
     {
         var owner = new Owner(cap: 1_000_000, directOk: false);

@@ -1,5 +1,6 @@
 using Jellyfin.Data.Enums;
 using JellyShare.Core;
+using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
@@ -20,21 +21,27 @@ public sealed class CircleSyncTask : IScheduledTask
     private readonly IProviderManager _providers;
     private readonly IFileSystem _fileSystem;
     private readonly IHttpClientFactory _http;
+    private readonly ITaskManager _tasks;
+    private readonly IServerConfigurationManager _server;
     private readonly ILogger<CircleSyncTask> _log;
 
-    public CircleSyncTask(ILibraryManager library, IUserManager users, IProviderManager providers, IFileSystem fileSystem, IHttpClientFactory http, ILogger<CircleSyncTask> log)
+    public CircleSyncTask(ILibraryManager library, IUserManager users, IProviderManager providers, IFileSystem fileSystem, IHttpClientFactory http, ITaskManager tasks, IServerConfigurationManager server, ILogger<CircleSyncTask> log)
     {
         _library = library;
         _users = users;
         _providers = providers;
         _fileSystem = fileSystem;
         _http = http;
+        _tasks = tasks;
+        _server = server;
         _log = log;
     }
 
     public string Name => "Sync Circle";
 
-    public string Key => "JellyShareSync";
+    public const string TaskKey = "JellyShareSync";
+
+    public string Key => TaskKey;
 
     public string Description => "Reads the other Members' Catalogs and updates the Circle libraries.";
 
@@ -53,7 +60,7 @@ public sealed class CircleSyncTask : IScheduledTask
             new MemberClient(_http.CreateClient(), config.DeviceId),
             plugin.CircleRoot,
             plugin.DataFolderPath,
-            config.PlaybackBaseUrl);
+            plugin.PlaybackBaseUrl(_server));
 
         var members = config.Members.Select(m => new Member(m.Name, new Uri(m.BaseUrl.EndsWith('/') ? m.BaseUrl : m.BaseUrl + "/"), m.Token));
         var report = await sync.RunAsync(OwnTitles(plugin.CircleRoot), members, cancellationToken).ConfigureAwait(false);
@@ -71,12 +78,32 @@ public sealed class CircleSyncTask : IScheduledTask
         await ForceRelayAsync(sync.Libraries).ConfigureAwait(false);
         if (created || report.Changed)
         {
-            _library.QueueLibraryScan();
+            await QueueLibraryScanAsync(cancellationToken).ConfigureAwait(false);
         }
 
         Reprobe(report.Reprobe);
 
         progress.Report(100);
+    }
+
+    /// <summary>
+    /// Starts a library scan that sees what this Sync wrote. A scan already running started before our writes and
+    /// may miss them; and a request queued behind it is lost, because Jellyfin's task queue drops every queued task
+    /// that is not idle as soon as any task (this Sync) completes. So wait for the running scan to end first.
+    /// </summary>
+    private async Task QueueLibraryScanAsync(CancellationToken cancellationToken)
+    {
+        var scan = _tasks.ScheduledTasks.FirstOrDefault(t => t.ScheduledTask.Key == "RefreshLibrary");
+        if (scan is not null && scan.State != TaskState.Idle)
+        {
+            _log.LogInformation("Jelly Share: waiting for the running library scan to end before scanning the Circle libraries");
+            while (scan.State != TaskState.Idle)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(2), cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        _library.QueueLibraryScan();
     }
 
     /// <summary>This Member's own titles: everything outside the Circle libraries.</summary>

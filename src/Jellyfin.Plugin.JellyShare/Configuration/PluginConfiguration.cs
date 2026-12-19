@@ -23,8 +23,9 @@ public class PluginConfiguration : BasePluginConfiguration
     /// <summary>
     /// How this Home server reaches itself. Written into every .strm file; only this server fetches it,
     /// because clients are forced through the server (docs/spikes/01-forced-relay.md).
+    /// Empty means automatic: localhost on the server's own HTTP port and base URL (PlaybackAddress).
     /// </summary>
-    public string PlaybackBaseUrl { get; set; } = "http://localhost:8096";
+    public string PlaybackBaseUrl { get; set; } = string.Empty;
 
     public string DeviceId { get; set; } = string.Empty;
 }

@@ -35,6 +35,7 @@ Outcome of the 2026-12-16 grilling session. Vocabulary: [GLOSSARY.md](../GLOSSAR
 - External subtitle files are downloaded next to the `.strm`: only text ones (SRT, ASS/SSA, WebVTT), only those of the first Copy (the one normally played, so the timing matches), named `Title.lang[.forced][.sdh].ext`. A failed download is retried at the next Sync.
 - Jellyfin only notices a `.strm`'s runtime and subtitle tracks when it probes it: the plugin asks for that probe after each library scan (titles never probed) and at the Sync (cap change, new subtitles).
 - The owner is told the Home server handles every subtitle, so it never burns one in (which would force a transcode).
+- With no Circle bitrate cap, the owner is told there is no bitrate limit either. Left out, Jellyfin's device profile defaults to 8 Mbit/s, and the owner would transcode most 1080p files, and start a transcode for every probe.
 - Watch progress stays on the viewer's server, under the viewer's own user. It is not carried over if the viewer later gets their own Copy.
 
 ## Membership
@@ -51,4 +52,7 @@ Outcome of the 2026-12-16 grilling session. Vocabulary: [GLOSSARY.md](../GLOSSAR
 1. ~~**Spike — forced relay**~~: passed server-side on 12.4 using the `ForceRemoteSourceTranscoding` user policy ([spikes/01-forced-relay.md](spikes/01-forced-relay.md)). Android TV check still pending.
 2. ~~Catalog Sync into the Circle libraries, with deduplication~~: done (plugin 0.1.0; `tests/integration/sync.sh`).
 3. ~~Relayed playback, with choice of Copy and fallback~~: done. Under the Circle bitrate cap the raw file is relayed; over it, the owner's HLS playlist is relayed, rewritten ([ADR 0005](adr/0005-over-cap-streams-relayed-as-hls.md)). A cap change triggers a re-probe at the next Sync.
-4. ~~External subtitles~~: done. Polish left: Member status in the config page, plugin repository manifest, a check on Android TV.
+4. ~~External subtitles~~: done.
+5. ~~Config page~~: done. Member cards with status and detail, Add / Check now / Log in again / Remove, Sync now, and an automatic playback address that follows the server's HTTP port and base URL (editable).
+
+Left: hosting the release (`scripts/release.sh` builds the zip and the repository manifest; install from it is tested), a check on Android TV and mobile clients, and two real machines over Tailscale (including the probe traffic: about one second of each file, read once per Remote title; [spikes/03-probe-load.md](spikes/03-probe-load.md)). The Sync itself handles 12,000 Remote titles in about 5 s.

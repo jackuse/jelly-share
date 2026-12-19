@@ -2,7 +2,7 @@
 then dump what A's PlaybackInfo tells a client about the Remote title."""
 import json, os, sys, time, urllib.request, urllib.error, urllib.parse
 
-A, B = "http://localhost:18096", "http://localhost:18097"
+A, B, C = "http://localhost:18096", "http://localhost:18097", "http://localhost:18098"
 HERE = os.path.dirname(os.path.abspath(__file__))
 PW = "spike-pass"
 
@@ -103,8 +103,8 @@ PROFILE = {  # a web-browser-like profile: plays mp4/mkv with h264+aac directly
 }
 
 def main():
-    wait(A); wait(B)
-    wizard(A); wizard(B)
+    wait(A); wait(B); wait(C)
+    wizard(A); wizard(B); wizard(C)
     ta, _ = login(A, "admin"); tb, _ = login(B, "admin")
 
     # B: owner side, Circle account for A.

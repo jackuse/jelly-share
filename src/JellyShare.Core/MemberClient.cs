@@ -73,7 +73,7 @@ public sealed class MemberClient : ICatalogSource, ICopyStreams
 
             using var infoReq = new HttpRequestMessage(HttpMethod.Post, new Uri(member.BaseUrl, $"Items/{itemId}/PlaybackInfo?userId={me.Id}"))
             {
-                Content = JsonContent.Create(new { DeviceProfile = RelayProfile, MaxStreamingBitrate = cap, AutoOpenLiveStream = false }, options: PascalCase),
+                Content = JsonContent.Create(new { DeviceProfile = RelayProfile, MaxStreamingBitrate = cap ?? NoBitrateLimit, AutoOpenLiveStream = false }, options: PascalCase),
             };
             infoReq.Headers.Authorization = Auth(member.Token);
             using var infoRes = await _http.SendAsync(infoReq, ct).ConfigureAwait(false);
@@ -179,9 +179,17 @@ public sealed class MemberClient : ICatalogSource, ICopyStreams
 
     private static readonly string[] ImageSubtitleFormats = ["pgssub", "pgs", "dvdsub", "dvbsub", "vobsub"];
 
+    /// <summary>
+    /// Stands for "no limit" where Jellyfin wants a bitrate (an int). Left out, a DeviceProfile limits
+    /// streaming and static files to 8 Mbit/s, and the owner would transcode most 1080p files without any cap.
+    /// </summary>
+    private const int NoBitrateLimit = 1_000_000_000;
+
     private static readonly object RelayProfile = new
     {
         Name = "Jelly Share relay",
+        MaxStreamingBitrate = NoBitrateLimit,
+        MaxStaticBitrate = NoBitrateLimit,
         DirectPlayProfiles = new[] { new { Type = "Video" } },
         TranscodingProfiles = new[] { new { Type = "Video", Container = "ts", VideoCodec = "h264", AudioCodec = "aac", Protocol = "hls", Context = "Streaming", BreakOnNonKeyFrames = false } },
         ContainerProfiles = Array.Empty<object>(),

@@ -37,10 +37,12 @@ public sealed class CircleSync
     private readonly string _dataFolder;
     private readonly string _playbackBaseUrl;
     private readonly CatalogCache _cache;
+    private readonly Func<DateTimeOffset> _clock;
 
-    public CircleSync(ICatalogSource source, string circleRoot, string dataFolder, string playbackBaseUrl)
+    public CircleSync(ICatalogSource source, string circleRoot, string dataFolder, string playbackBaseUrl, Func<DateTimeOffset>? clock = null)
     {
         _source = source;
+        _clock = clock ?? (() => DateTimeOffset.UtcNow);
         _dataFolder = dataFolder;
         _playbackBaseUrl = playbackBaseUrl.TrimEnd('/');
         _cache = new CatalogCache(Path.Combine(dataFolder, "catalogs"));
@@ -57,6 +59,9 @@ public sealed class CircleSync
     public async Task<SyncReport> RunAsync(IEnumerable<Title> ownTitles, IEnumerable<Member> members, CancellationToken ct)
     {
         var memberList = members.ToList();
+        var now = _clock();
+        var lastState = CircleState.Load(_dataFolder).Members;
+        var states = new Dictionary<string, MemberState>(StringComparer.Ordinal);
         var statuses = new Dictionary<string, MemberStatus>(StringComparer.Ordinal);
         var catalogs = new List<MemberCatalog>();
         var capChanged = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -65,9 +70,11 @@ public sealed class CircleSync
         {
             var result = await _source.ReadAsync(member, ct).ConfigureAwait(false);
             statuses[member.Name] = result.Status;
+            var lastReachable = lastState.GetValueOrDefault(member.Name)?.LastReachable;
             switch (result)
             {
                 case CatalogResult.Read read:
+                    states[member.Name] = new MemberState(MemberStatus.Reachable, null, read.Entries.Count, read.BitrateCap, now);
                     if (_cache.Load(member.Name) is { } previous && previous.BitrateCap != read.BitrateCap)
                     {
                         capChanged.Add(member.Name);
@@ -77,11 +84,18 @@ public sealed class CircleSync
                     _cache.Save(catalog);
                     catalogs.Add(catalog);
                     break;
-                case CatalogResult.Offline when _cache.Load(member.Name) is { } cached:
-                    catalogs.Add(cached);
+                case CatalogResult.Offline offline:
+                    var cached = _cache.Load(member.Name);
+                    if (cached is not null)
+                    {
+                        catalogs.Add(cached);
+                    }
+
+                    states[member.Name] = new MemberState(MemberStatus.Offline, offline.Reason, cached?.Entries.Count ?? 0, cached?.BitrateCap, lastReachable);
                     break;
-                case CatalogResult.Revoked:
+                case CatalogResult.Revoked revoked:
                     _cache.Remove(member.Name);
+                    states[member.Name] = new MemberState(MemberStatus.Revoked, revoked.Reason, 0, null, lastReachable);
                     break;
             }
         }
@@ -114,6 +128,7 @@ public sealed class CircleSync
         }
 
         CopyIndex.Write(_dataFolder, plan);
+        new CircleState(now, plan.Count, states).Save(_dataFolder);
         return new SyncReport(statuses, plan.Count, changes, reprobe.Distinct(StringComparer.Ordinal).ToList());
     }
 

@@ -1,5 +1,6 @@
 using System.Net;
 using JellyShare.Core;
+using MediaBrowser.Controller.Configuration;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -18,11 +19,13 @@ namespace Jellyfin.Plugin.JellyShare.Api;
 public class PlayController : ControllerBase
 {
     private readonly IHttpClientFactory _http;
+    private readonly IServerConfigurationManager _server;
     private readonly ILogger<PlayController> _log;
 
-    public PlayController(IHttpClientFactory http, ILogger<PlayController> log)
+    public PlayController(IHttpClientFactory http, IServerConfigurationManager server, ILogger<PlayController> log)
     {
         _http = http;
+        _server = server;
         _log = log;
     }
 
@@ -40,7 +43,7 @@ public class PlayController : ControllerBase
         var config = plugin.Configuration;
         var client = new MemberClient(_http.CreateClient(), config.DeviceId);
         var members = config.Members.Select(m => new Member(m.Name, new Uri(m.BaseUrl.EndsWith('/') ? m.BaseUrl : m.BaseUrl + "/"), m.Token));
-        var playback = new CirclePlayback(client, CopyIndex.Load(plugin.DataFolderPath), config.PlaybackBaseUrl);
+        var playback = new CirclePlayback(client, CopyIndex.Load(plugin.DataFolderPath), plugin.PlaybackBaseUrl(_server));
         await WriteAsync(key, await playback.OpenAsync(key, members, Range, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
     }
 
@@ -58,7 +61,7 @@ public class PlayController : ControllerBase
         var config = plugin.Configuration;
         var client = new MemberClient(_http.CreateClient(), config.DeviceId);
         var members = config.Members.Select(m => new Member(m.Name, new Uri(m.BaseUrl.EndsWith('/') ? m.BaseUrl : m.BaseUrl + "/"), m.Token));
-        var playback = new CirclePlayback(client, CopyIndex.Load(plugin.DataFolderPath), config.PlaybackBaseUrl);
+        var playback = new CirclePlayback(client, CopyIndex.Load(plugin.DataFolderPath), plugin.PlaybackBaseUrl(_server));
         await WriteAsync(key, await playback.OpenSegmentAsync(key, member, path, members, Range, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
     }
 

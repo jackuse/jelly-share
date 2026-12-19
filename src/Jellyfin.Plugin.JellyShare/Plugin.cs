@@ -1,5 +1,7 @@
 using Jellyfin.Plugin.JellyShare.Configuration;
+using JellyShare.Core;
 using MediaBrowser.Common.Configuration;
+using MediaBrowser.Common.Net;
 using MediaBrowser.Common.Plugins;
 using MediaBrowser.Model.Plugins;
 using MediaBrowser.Model.Serialization;
@@ -18,6 +20,13 @@ public class Plugin : BasePlugin<PluginConfiguration>, IHasWebPages
             Configuration.DeviceId = "jellyshare-" + Guid.NewGuid().ToString("N");
             SaveConfiguration();
         }
+
+        // 0.1.0 stored the old hard-coded default; nobody could set it by hand, so it means "automatic".
+        if (Configuration.PlaybackBaseUrl == "http://localhost:8096")
+        {
+            Configuration.PlaybackBaseUrl = string.Empty;
+            SaveConfiguration();
+        }
     }
 
     public static Plugin? Instance { get; private set; }
@@ -30,6 +39,13 @@ public class Plugin : BasePlugin<PluginConfiguration>, IHasWebPages
 
     /// <summary>Folder holding the Circle libraries (one sub-folder per library).</summary>
     public string CircleRoot => Path.Combine(DataFolderPath, "circle");
+
+    /// <summary>The playback address in use: the one set by hand, or this server's own HTTP port and base URL.</summary>
+    public string PlaybackBaseUrl(IConfigurationManager server)
+    {
+        var network = server.GetNetworkConfiguration();
+        return PlaybackAddress.Resolve(Configuration.PlaybackBaseUrl, network.InternalHttpPort, network.BaseUrl);
+    }
 
     public IEnumerable<PluginPageInfo> GetPages() =>
     [

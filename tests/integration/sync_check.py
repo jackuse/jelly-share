@@ -37,6 +37,11 @@ for _ in range(150):  # a fresh server needs a few minutes for its first scan
         break
     time.sleep(2)
 
+# Start from no Member and the automatic playback address, whatever an interrupted run left behind.
+for m in call(A, "GET", "/JellyShare/Members", token=ta):
+    call(A, "DELETE", "/JellyShare/Members/" + urllib.parse.quote(m["Name"]), token=ta)
+call(A, "POST", "/JellyShare/Settings", {"PlaybackBaseUrl": ""}, token=ta)
+
 added = call(A, "POST", "/JellyShare/Members", {"Name": "bob", "BaseUrl": "http://jelly-b:8096", "UserName": "circle-a", "Password": PW}, token=ta)
 check(added["Name"] == "bob", "Member added through the plugin API")
 cfg = call(A, "GET", "/JellyShare/Members", token=ta)
@@ -64,6 +69,10 @@ check(content == "http://localhost:8096/JellyShare/Play/movie-tmdb-10378", f".st
 subs = sorted(f for f in os.listdir(os.path.dirname(os.path.join(data, bbb))) if f.endswith(".srt"))
 check(subs == ["Big Buck Bunny (2008) [tmdbid-10378].eng.srt", "Big Buck Bunny (2008) [tmdbid-10378].fra.forced.srt"],
       f"external subtitles copied next to the .strm ({subs})")
+
+# jellyfin-web treats any ${...} in a plugin page as a translation key and strips it before the page script runs.
+page = call(A, "GET", "/web/ConfigurationPage?name=Jelly%20Share", token=ta, raw=True)[2].decode()
+check("Circle members" in page and "${" not in page, "config page holds no ${...} (jellyfin-web would rewrite it)")
 
 libs = {f["Name"] for f in call(A, "GET", "/Library/VirtualFolders", token=ta)}
 check({"Circle movies", "Circle shows"} <= libs, "Circle libraries created")
@@ -225,6 +234,169 @@ run_sync()
 wait_container("mkv")
 _, head = play_first_bytes()
 check(head == bytes.fromhex("1a45dfa3"), f"back under the cap, the raw file plays again (first bytes {head.hex()})")
+
+# First Sync while a library scan is already running (what a fresh server does). Jellyfin queues the Sync's scan
+# request, then drops it when the Sync task completes first; the Remote titles then wait for the next scheduled scan.
+def circle_items():
+    items = call(A, "GET", "/Items?recursive=true&includeItemTypes=Movie,Episode&fields=Path", token=ta)["Items"]
+    return [i for i in items if "/circle/" in (i.get("Path") or "")]
+def tasks_idle():
+    for _ in range(60):
+        if all(t["State"] == "Idle" for t in call(A, "GET", "/ScheduledTasks", token=ta)):
+            return
+        time.sleep(1)
+for f in call(A, "GET", "/Library/VirtualFolders", token=ta):
+    if f["Name"].startswith("Circle"):
+        call(A, "DELETE", "/Library/VirtualFolders?" + urllib.parse.urlencode({"name": f["Name"], "refreshLibrary": "true"}), token=ta)
+subprocess.run(["podman", "exec", "jelly-a", "rm", "-rf", "/config/plugins/Jellyfin.Plugin.JellyShare/circle"], check=True)
+tasks_idle()
+gone = len(circle_items())
+call(A, "POST", "/Library/Refresh", token=ta)
+time.sleep(0.5)
+run_sync()
+for _ in range(30):
+    again = circle_items()
+    if len(again) >= 4:
+        break
+    time.sleep(2)
+check(gone == 0 and len(again) == 4, f"a first Sync during a library scan still gets its titles indexed ({gone} -> {len(again)})")
+
+
+# ---- Config page API: status of each Member, settings, Sync now ----------------------------
+settings = call(A, "GET", "/JellyShare/Settings", token=ta)
+check(settings["EffectivePlaybackBaseUrl"] == "http://localhost:8096" and settings["PlaybackBaseUrl"] == "" and settings["LastSync"],
+      f"settings: automatic playback address and last Sync ({settings['EffectivePlaybackBaseUrl']}, {settings['LastSync']})")
+bob = [m for m in call(A, "GET", "/JellyShare/Members", token=ta) if m["Name"] == "bob"][0]
+check(bob["Status"] == "Reachable" and bob["Titles"] >= 4 and bob["LastReachable"], f"member list shows bob online with his titles ({bob})")
+live = call(A, "POST", "/JellyShare/Members/bob/Check", token=ta)
+check(live["Status"] == "Reachable" and live["Titles"] == bob["Titles"], f"Check now reads bob's Catalog live ({live})")
+status, _, body = call(A, "POST", "/JellyShare/Settings", {"PlaybackBaseUrl": "ftp://nope"}, token=ta, raw=True)
+check(status == 400, f"settings refuse a non-http playback address ({status})")
+before = call(A, "GET", "/JellyShare/Settings", token=ta)["LastSync"]
+status, _, _ = call(A, "POST", "/JellyShare/Sync", token=ta, raw=True)
+for _ in range(30):
+    time.sleep(1)
+    after = call(A, "GET", "/JellyShare/Settings", token=ta)
+    if after["LastSync"] != before and not after["SyncRunning"]:
+        break
+check(status == 202 and after["LastSync"] != before, f"Sync now runs a Sync ({status}, {before} -> {after['LastSync']})")
+
+# ---- Two owners: deduplication, fallback when one is offline, removing a Member --------------
+from setup import C
+def loopback(key, port=8096):
+    """Fetches the first bytes of a Play URL from inside A, as A's own media pipeline does."""
+    out = subprocess.run(["podman", "exec", "jelly-a", "sh", "-c",
+                          f"curl -s -m 60 -r 0-3 -o /tmp/js.bin -w '%{{http_code}}' http://localhost:{port}/JellyShare/Play/{key}; echo; od -An -tx1 -N4 /tmp/js.bin"],
+                         capture_output=True, text=True).stdout.split("\n")
+    return int(out[0] or 0), "".join(out[1].split()) if len(out) > 1 else ""
+def index():
+    return json.load(open(os.path.join(data, "plugins/Jellyfin.Plugin.JellyShare/index.json")))
+def member(name):
+    return next((m for m in call(A, "GET", "/JellyShare/Members", token=ta) if m["Name"] == name), None)
+
+# Bitrate limit: with no cap, a file above the 8 Mbit/s DeviceProfile default must still be relayed as is.
+code, head = loopback("movie-tmdb-9761")
+check(code in (200, 206) and head == "1a45dfa3",
+      f"with no cap, a 12 Mbit/s file is relayed raw, not transcoded by the owner ({code}, first bytes {head})")
+
+def answers(base):
+    try:
+        urllib.request.urlopen(base + "/System/Info/Public", timeout=3)
+        return True
+    except Exception:
+        return False
+
+tc, _ = login(C, "admin")
+movies_c = library(C, tc, "Movies", "movies", "/media/movies")
+call(C, "POST", "/Library/Refresh", token=tc)
+user(C, tc, "circle-a", [movies_c])
+for _ in range(150):
+    films = call(C, "GET", "/Items?recursive=true&includeItemTypes=Movie&fields=ProviderIds", token=tc)["Items"]
+    if len(films) >= 2 and all("Tmdb" in f.get("ProviderIds", {}) for f in films):
+        break
+    time.sleep(2)
+call(A, "POST", "/JellyShare/Members", {"Name": "carol", "BaseUrl": "http://jelly-c:8096", "UserName": "circle-a", "Password": PW}, token=ta)
+for _ in range(60):  # what the Circle account sees can lag behind C's own index on a fresh server
+    if (call(A, "POST", "/JellyShare/Members/carol/Check", token=ta).get("Titles") or 0) >= 2:
+        break
+    time.sleep(2)
+run_sync()
+names = [os.path.basename(x) for x in strm_list()]
+check(names.count("Big Buck Bunny (2008) [tmdbid-10378].strm") == 1, "a title two owners have is listed once")
+check("Cosmos Laundromat (2015) [tmdbid-358332].strm" in names, "carol's own title is listed")
+check(sorted(c["Member"] for c in index()["movie-tmdb-10378"]) == ["bob", "carol"], f"both owners are kept as Copies ({index()['movie-tmdb-10378']})")
+check((member("carol") or {}).get("Status") == "Reachable", "carol shows online")
+
+subprocess.run(["podman", "stop", "-t", "2", "jelly-b"], check=True, capture_output=True)
+try:
+    run_sync()
+    names = [os.path.basename(x) for x in strm_list()]
+    check((member("bob") or {}).get("Status") == "Offline", f"bob shows offline ({member('bob')})")
+    check("Elephants Dream (2006) [tmdbid-9761].strm" in names, "an offline owner's titles stay listed")
+    code, head = loopback("movie-tmdb-10378")
+    check(code in (200, 206) and head == "1a45dfa3", f"with bob offline, Big Buck Bunny plays from carol ({code}, {head})")
+    code, _ = loopback("movie-tmdb-9761")
+    check(code == 503, f"a title only bob has gives a clear 503 while bob is offline ({code})")
+    check(call(A, "POST", "/JellyShare/Members/bob/Check", token=ta)["Status"] == "Offline", "Check now sees bob offline")
+finally:
+    subprocess.run(["podman", "start", "jelly-b"], check=True, capture_output=True)
+    for _ in range(60):
+        if answers(B):
+            break
+        time.sleep(2)
+
+call(A, "DELETE", "/JellyShare/Members/carol", token=ta)
+run_sync()
+names = [os.path.basename(x) for x in strm_list()]
+check("Cosmos Laundromat (2015) [tmdbid-358332].strm" not in names and member("carol") is None,
+      "removing carol drops her titles at the next Sync")
+check([c["Member"] for c in index()["movie-tmdb-10378"]] == ["bob"], "Big Buck Bunny is left with bob's Copy only")
+
+# ---- A playback address set by hand -----------------------------------------------------------
+bbb_strm = os.path.join(data, [x for x in strm_list() if "Big Buck Bunny" in x][0])
+call(A, "POST", "/JellyShare/Settings", {"PlaybackBaseUrl": "http://127.0.0.1:8096/"}, token=ta)
+try:
+    run_sync()
+    check(open(bbb_strm).read().startswith("http://127.0.0.1:8096/JellyShare/Play/"), "a playback address set by hand goes into the .strm files")
+finally:
+    call(A, "POST", "/JellyShare/Settings", {"PlaybackBaseUrl": ""}, token=ta)
+    run_sync()
+
+# ---- A on a non-default HTTP port -------------------------------------------------------------
+A2 = "http://localhost:18099"
+def move_a(port, base):
+    net = call(base, "GET", "/System/Configuration/network", token=ta)
+    net["InternalHttpPort"] = port
+    call(base, "POST", "/System/Configuration/network", net, token=ta)
+    subprocess.run(["podman", "restart", "jelly-a"], check=True, capture_output=True)
+move_a(8099, A)
+try:
+    wait(A2)
+    s2 = call(A2, "GET", "/JellyShare/Settings", token=ta)
+    check(s2["EffectivePlaybackBaseUrl"] == "http://localhost:8099", f"on port 8099 the playback address follows ({s2['EffectivePlaybackBaseUrl']})")
+    call(A2, "POST", f"/ScheduledTasks/Running/{task['Id']}", token=ta)
+    for _ in range(60):
+        time.sleep(1)
+        if call(A2, "GET", f"/ScheduledTasks/{task['Id']}", token=ta)["State"] == "Idle":
+            break
+    check(open(bbb_strm).read().startswith("http://localhost:8099/JellyShare/Play/"), "on port 8099 the .strm files point to 8099")
+    code, head = loopback("movie-tmdb-10378", 8099)
+    check(code in (200, 206) and head == "1a45dfa3", f"on port 8099 a Remote title plays ({code}, {head})")
+finally:
+    move_a(8096, A2)
+    wait(A)
+run_sync()
+check(open(bbb_strm).read().startswith("http://localhost:8096/JellyShare/Play/"), "back on 8096 the .strm files follow")
+
+# ---- Jellyfin restarted in the middle of a Sync -------------------------------------------------
+expected = strm_list()
+call(A, "POST", f"/ScheduledTasks/Running/{task['Id']}", token=ta)
+time.sleep(0.3)
+subprocess.run(["podman", "restart", "-t", "0", "jelly-a"], check=True, capture_output=True)
+wait(A)
+run_sync()
+leftovers = [f for d, _, fs in os.walk(os.path.join(data, "plugins/Jellyfin.Plugin.JellyShare")) for f in fs if f.endswith(".tmp")]
+check(strm_list() == expected and not leftovers, f"a Sync cut by a restart leaves no damage ({len(strm_list())} .strm, {leftovers})")
 
 print(f"\n{'ALL PASSED' if not failures else str(len(failures)) + ' FAILED'}")
 sys.exit(1 if failures else 0)
