@@ -2,7 +2,9 @@
 # Throwaway spike: two Jellyfin 12 servers (A = viewer, B = owner) on one podman network.
 set -euo pipefail
 cd "$(dirname "$0")"
-IMG=docker.io/jellyfin/jellyfin:latest
+# The servers run JELLYFIN_IMAGE (tests/matrix.sh sets it); test media are always made with the 12.4 ffmpeg.
+IMG="${JELLYFIN_IMAGE:-docker.io/jellyfin/jellyfin:12.4}"
+FFMPEG_IMG=docker.io/jellyfin/jellyfin:12.4
 NET=jshare-spike
 
 podman network exists "$NET" || podman network create "$NET"
@@ -12,7 +14,7 @@ mkdir -p data/{a,b,c}/{config,cache} media/b/movies media/a/circle media/c/movie
 MOVIE_DIR="media/b/movies/Big Test Movie (2024)"
 if [ ! -f "$MOVIE_DIR/Big Test Movie (2024).mkv" ]; then
   mkdir -p "$MOVIE_DIR"
-  podman run --rm -v "$PWD/media/b/movies:/out:Z" --entrypoint /usr/lib/jellyfin-ffmpeg/ffmpeg "$IMG" \
+  podman run --rm -v "$PWD/media/b/movies:/out:Z" --entrypoint /usr/lib/jellyfin-ffmpeg/ffmpeg "$FFMPEG_IMG" \
     -hide_banner -loglevel error \
     -f lavfi -i testsrc2=size=1280x720:rate=24 -f lavfi -i sine=frequency=440 -t 20 \
     -c:v libx264 -pix_fmt yuv420p -c:a aac "/out/Big Test Movie (2024)/Big Test Movie (2024).mkv"

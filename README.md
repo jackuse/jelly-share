@@ -18,7 +18,10 @@ Status: plugin 0.1.0, targets **Jellyfin 12.4** (`net10.0`).
 |------|------|
 | `src/JellyShare.Core` | Pure logic, no Jellyfin dependency: planning and dedup (`CirclePlanner`), Sync (`CircleSync`), playback and HLS rewrite (`CirclePlayback`), HTTP to other Members (`MemberClient`), `.strm` and subtitle files (`StrmFolder`). |
 | `src/Jellyfin.Plugin.JellyShare` | Thin Jellyfin adapters: the scheduled Sync task, the post-scan probe, the `Play` and `Members` API controllers, the config page. |
-| `tests/JellyShare.Core.Tests` | xUnit unit tests for Core. |
+| `tests/JellyShare.Core.Tests` | xUnit unit tests for Core, and the HTTP contract tests (`ContractTests`, recorded answers in `Contract/<jellyfin version>/`). |
+| `tests/contract` | `record.py`, which records a real Jellyfin's answers for the contract tests. |
+| `tests/matrix.sh` | Every integration suite on one Jellyfin version, from fresh servers. |
+| `.github/workflows/ci.yml` | CI: unit and contract tests on every push, the matrix nightly. |
 | `tests/integration` | End-to-end test against two real Jellyfin servers in containers. |
 | `spikes/` | Throwaway spike scripts. `01-forced-relay` also provides the two test servers used by the integration test. |
 | `scripts/dotnet.sh` | Runs the .NET SDK in a container. |
@@ -27,7 +30,7 @@ Status: plugin 0.1.0, targets **Jellyfin 12.4** (`net10.0`).
 
 - **podman**. No local .NET SDK is needed: `scripts/dotnet.sh` runs `mcr.microsoft.com/dotnet/sdk:10.0` with the repo mounted at `/repo` and a `jellyshare-nuget` volume as the NuGet cache.
 - **python3** (standard library only) for the integration test and the spike scripts.
-- The `docker.io/jellyfin/jellyfin:latest` image is pulled on first use. It is also used to generate the test clips with its bundled ffmpeg.
+- The `docker.io/jellyfin/jellyfin:12.4` image is pulled on first use. It is also used to generate the test clips with its bundled ffmpeg. Set `JELLYFIN_IMAGE` to run the test servers on another version (`tests/matrix.sh` does).
 
 ## Build
 
@@ -54,6 +57,14 @@ Upload both files to that address. Users then add `<address>/manifest.json` unde
 ```bash
 ./scripts/dotnet.sh test tests/JellyShare.Core.Tests
 ```
+
+They include the HTTP contract tests: `MemberClient` reads answers a real Jellyfin gave (login, catalog, playback under and over the cap, the HLS playlists, markers), one folder per version under `tests/JellyShare.Core.Tests/Contract/`. Each folder must give the same result, so a Jellyfin version that renames or drops a field the plugin reads fails there. To record a version's answers, run `playback.sh` on it, then:
+
+```bash
+python3 -I tests/contract/record.py spikes/01-forced-relay tests/JellyShare.Core.Tests/Contract/<version>
+```
+
+The token in the answers is replaced with `recorded-token`.
 
 ## Test servers
 
@@ -113,6 +124,18 @@ What it covers: the Sync and deduplication, subtitles, revoked and re-added acco
 ```
 
 `phase3.sh` walks you through the checks only a human can run, on real clients and real machines: Android TV, a mobile app, downloads, Kodi with JellyCon, Chromecast, DLNA, SyncPlay, and two machines over Tailscale (start time, the owner's upload, probe traffic). It records pass, fail or skip and a note for each check in `tests/manual/phase3-results.env` (not committed). A re-run offers the previous answers.
+
+## Jellyfin versions
+
+```bash
+./tests/matrix.sh 12.4        # or: unstable, 12.5, ... (a tag of docker.io/jellyfin/jellyfin)
+```
+
+`matrix.sh` resets the servers on that Jellyfin version, runs `sync.sh`, `playback.sh` and `release.sh`, then records the version's answers into `Contract/<tag>/` and runs the contract tests on them. Run it on 12.4 and on the next version before each release. On 12.4, `git diff` on the recorded folder shows what changed in Jellyfin's answers; for a new version, commit its folder once the plugin works on it. About 20 minutes per version.
+
+## CI
+
+`.github/workflows/ci.yml` runs the unit and contract tests and the release build on every push and pull request. Every night, and when started by hand, it also runs `matrix.sh` on 12.4 and on `unstable` (or the tag given when started by hand), and keeps the server logs and the recorded answers as artifacts.
 
 `spikes/03-probe-load/run.py` measures how long A takes to probe N new Remote titles and what B sends for it ([docs/spikes/03-probe-load.md](docs/spikes/03-probe-load.md)).
 

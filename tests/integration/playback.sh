@@ -6,7 +6,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 bash "$ROOT/tests/integration/env.sh" up
 SPIKE="$ROOT/spikes/01-forced-relay"
-IMG=docker.io/jellyfin/jellyfin:latest
+IMG=docker.io/jellyfin/jellyfin:12.4 # only makes the test media
 MEDIA="$SPIKE/media/c/playback"
 ff() { podman run --rm -v "$MEDIA:/out:Z" --entrypoint /usr/lib/jellyfin-ffmpeg/ffmpeg "$IMG" -hide_banner -loglevel error -y "$@"; }
 

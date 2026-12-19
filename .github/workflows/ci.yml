@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "17 2 * * *" # nightly: the integration suites on 12.4 and on Jellyfin's next version
+  workflow_dispatch:
+    inputs:
+      jellyfin:
+        description: "Jellyfin image tag to test besides 12.4 (unstable, 12.5, ...)"
+        default: unstable
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    name: Unit and HTTP contract tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Unit tests, and MemberClient against the recorded Jellyfin answers
+        run: dotnet test tests/JellyShare.Core.Tests
+      - name: Plugin release build
+        run: dotnet build src/Jellyfin.Plugin.JellyShare -c Release
+
+  integration:
+    name: Integration on Jellyfin ${{ matrix.jellyfin }}
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    needs: unit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        jellyfin: ["12.4", "${{ inputs.jellyfin || 'unstable' }}"]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Three Jellyfin servers, the Sync, playback and release suites, then the HTTP contract
+        run: tests/matrix.sh "${{ matrix.jellyfin }}"
+      - name: Server logs
+        if: failure()
+        run: |
+          mkdir -p logs
+          for s in a b c; do podman logs "jelly-$s" > "logs/jelly-$s.log" 2>&1 || true; done
+      - name: Keep the logs and the recorded answers
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jellyfin-${{ matrix.jellyfin }}
+          path: |
+            logs/
+            tests/JellyShare.Core.Tests/Contract/${{ matrix.jellyfin }}/
+          if-no-files-found: ignore

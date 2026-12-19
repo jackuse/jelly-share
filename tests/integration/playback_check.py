@@ -2,10 +2,12 @@
 
 argv: spike folder.
 """
-import hashlib, json, os, re, sqlite3, subprocess, sys, time, urllib.parse, urllib.request, uuid
+import json, os, re, subprocess, sys, time, urllib.parse, urllib.request
 
 sys.path.insert(0, sys.argv[1])
 from setup import A, C, PROFILE, PW, call, library, login, user, wait  # spike helpers
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from markers import INTRO, seed_intro
 
 DATA = os.path.join(sys.argv[1], "data/a/config/plugins/Jellyfin.Plugin.JellyShare")
 failures = []
@@ -30,17 +32,8 @@ for _ in range(150):
     time.sleep(2)
 
 # ---- Owner side: an intro marker on episode 3, before A can ask for it ------------------------------------
-# Jellyfin has no API to write markers: C gets one straight in its database, under Jelly Share's provider (installed
-# on C by playback.sh), since Jellyfin serves only the markers of an installed provider. The provider id is the MD5 of
-# its lower-case name over UTF-16, read as a .NET Guid.
-INTRO = (10_000_000, 30_000_000)  # 1 s to 3 s
 e3_c = next(i for i in seen if i.get("ParentIndexNumber") == 1 and i.get("IndexNumber") == 3)
-provider_id = uuid.UUID(bytes_le=hashlib.md5("jelly share".encode("utf-16-le")).digest()).hex
-db = sqlite3.connect(os.path.join(sys.argv[1], "data/c/config/data/jellyfin.db"), timeout=30)
-with db:
-    db.execute("INSERT OR REPLACE INTO MediaSegments (Id, EndTicks, ItemId, SegmentProviderId, StartTicks, Type) VALUES (?, ?, ?, ?, ?, 5)",
-               (str(uuid.uuid5(uuid.NAMESPACE_URL, "jellyshare-test-intro")).upper(), INTRO[1], str(uuid.UUID(e3_c["Id"])).upper(), provider_id, INTRO[0]))  # Jellyfin stores Guids upper-case
-db.close()
+seed_intro(sys.argv[1], "c", e3_c["Id"])
 on_c = call(C, "GET", f"/MediaSegments/{e3_c['Id']}", token=ctok)["Items"]
 check([(x["Type"], x["StartTicks"], x["EndTicks"]) for x in on_c] == [("Intro", *INTRO)], f"C serves the intro marker of episode 3 to the Circle account ({on_c})")
 
@@ -104,7 +97,7 @@ try:
             maps += ["-map", "2:a"]
         tmp = os.path.join(os.path.dirname(E3), "tmp.mkv")
         subprocess.run(["podman", "run", "--rm", "-v", os.path.join(sys.argv[1], "media/c/playback") + ":/out:Z", "--entrypoint", "/usr/lib/jellyfin-ffmpeg/ffmpeg",
-                        "docker.io/jellyfin/jellyfin:latest", "-hide_banner", "-loglevel", "error", "-y"]
+                        "docker.io/jellyfin/jellyfin:12.4", "-hide_banner", "-loglevel", "error", "-y"]
                        + inputs + ["-t", "5"] + maps + ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "/out/" + tmp], check=True)
         os.replace(os.path.join(sys.argv[1], "media/c/playback", tmp), os.path.join(sys.argv[1], "media/c/playback", E3))
         call(C, "POST", "/Library/Refresh", token=tc)

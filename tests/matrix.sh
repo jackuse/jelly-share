@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Runs every integration suite on one Jellyfin version, from fresh servers, then records that version's answers for
+# the HTTP contract tests and runs them. Run it on 12.4 and on the next version before each release.
+#   tests/matrix.sh [TAG]   a tag of docker.io/jellyfin/jellyfin: 12.4 (default), unstable, 12.5, ...
+# The recorded answers land in tests/JellyShare.Core.Tests/Contract/TAG: for 12.4, git diff shows what changed in
+# Jellyfin's answers; for a new version, commit the folder once the plugin supports it.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+TAG="${1:-12.4}"
+export JELLYFIN_IMAGE="docker.io/jellyfin/jellyfin:$TAG"
+podman pull -q "$JELLYFIN_IMAGE" >/dev/null # a moving tag (unstable) is tested at its latest build
+echo "== Jellyfin $TAG: $(podman image inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}} ({{.Created}})' "$JELLYFIN_IMAGE")"
+
+bash "$ROOT/tests/integration/env.sh" reset
+status=0
+for suite in sync playback release; do
+  echo "== $suite"
+  bash "$ROOT/tests/integration/$suite.sh" || { echo "== $suite FAILED on Jellyfin $TAG"; status=1; }
+done
+
+echo "== HTTP contract"
+# Needs C as playback.sh left it: its Playback libraries, and the plugin (to serve the intro marker).
+python3 -I "$ROOT/tests/contract/record.py" "$ROOT/spikes/01-forced-relay" "$ROOT/tests/JellyShare.Core.Tests/Contract/$TAG" \
+  && "$ROOT/scripts/dotnet.sh" test tests/JellyShare.Core.Tests --filter "FullyQualifiedName~ContractTests" \
+  || { echo "== HTTP contract FAILED on Jellyfin $TAG"; status=1; }
+
+[ "$status" = 0 ] && echo "== Jellyfin $TAG: ALL PASSED" || echo "== Jellyfin $TAG: FAILED"
+exit "$status"
