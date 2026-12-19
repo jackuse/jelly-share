@@ -252,6 +252,30 @@ public sealed class CircleSyncTests : IDisposable
     }
 
     [Fact]
+    public async Task A_file_the_owner_replaced_with_other_tracks_is_probed_again()
+    {
+        _source.Answers["paul"] = new CatalogResult.Read([Movie("Dune", "693134", "p1") with { Media = "h264|aac:eng" }, Movie("Sintel", "45745", "p2") with { Media = "h264|aac:eng" }]);
+        await Run(Paul);
+
+        _source.Answers["paul"] = new CatalogResult.Read([Movie("Dune", "693134", "p1") with { Media = "hevc|aac:eng|aac:fra" }, Movie("Sintel", "45745", "p2") with { Media = "h264|aac:eng" }]);
+        var report = await Run(Paul);
+
+        Assert.EndsWith("Dune (2024) [tmdbid-693134].strm", Assert.Single(report.Reprobe), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_title_now_played_from_another_file_is_probed_again()
+    {
+        _source.Answers["paul"] = new CatalogResult.Read([Movie("Dune", "693134", "p1")]);
+        await Run(Paul);
+
+        _source.Answers["paul"] = new CatalogResult.Read([Movie("Dune", "693134", "p9")]); // a new file, so a new item on the owner's server
+        var report = await Run(Paul);
+
+        Assert.EndsWith("Dune (2024) [tmdbid-693134].strm", Assert.Single(report.Reprobe), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Unchanged_cap_or_offline_member_asks_for_no_reprobe()
     {
         _source.Answers["paul"] = new CatalogResult.Read([Movie("Dune", "693134", "p1")], BitrateCap: 8_000_000);

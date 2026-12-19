@@ -94,7 +94,13 @@ grep -E "FAIL|ALL" "${TMPDIR:-/tmp}/int.log"
 3. Builds the plugin, installs it on A and restarts A.
 4. Runs `sync_check.py`, which drives the servers through the REST API. It prints `PASS`/`FAIL` for each check, then `ALL PASSED`, or exits 1. It works on freshly reset servers too.
 
-What it covers: the Sync and deduplication, subtitles, revoked and re-added accounts, relayed playback under and over the cap, the config page API, two owners with fallback when one is offline, removing a Member, a playback address set by hand, A on a non-default HTTP port, a restart in the middle of a Sync, a first Sync during a library scan, and a 12 Mbit/s file relayed raw when there is no cap. It takes about 6 minutes.
+What it covers: the Sync and deduplication, subtitles, revoked and re-added accounts, relayed playback under and over the cap, the config page API, two owners with fallback when one is offline, removing a Member, a playback address set by hand, A on a non-default HTTP port, a restart in the middle of a Sync, a first Sync during a library scan, and a 12 Mbit/s file relayed raw when there is no cap, the version that fits the cap, an owner renaming a title, a one-session limit, and a Member's new address. It takes about 8 minutes.
+
+```bash
+./tests/integration/playback.sh
+```
+
+`playback.sh` tests playback features with C as the owner, from its own *Playback* libraries, so the Sync suite's titles are untouched. It generates a movie with two audio tracks, PGS subtitles (written by `make_pgs.py`, since ffmpeg cannot encode PGS) and embedded text subtitles, and a series with a file holding two episodes and a special. It checks the audio track choice, PGS burnt in by A, embedded subtitles served as WebVTT, resuming in the playlist, what remains over the cap, a file holding two episodes, specials, next up, a file the owner replaces, and parental ratings. It removes carol from A at the end. About 6 minutes.
 
 ```bash
 ./tests/integration/release.sh

@@ -232,7 +232,7 @@ public sealed class MemberClient : ICatalogSource, ICopyStreams
             var ids = item.ProviderIds ?? new Dictionary<string, string>();
             if (item.Type == "Movie")
             {
-                entries.Add(new CatalogEntry(new Title(TitleKind.Movie, item.Name ?? string.Empty, item.ProductionYear, ids), item.Id, Subtitles(item)));
+                entries.Add(new CatalogEntry(new Title(TitleKind.Movie, item.Name ?? string.Empty, item.ProductionYear, ids), item.Id, Subtitles(item), Media(item)));
             }
             else if (item.Type == "Episode")
             {
@@ -247,9 +247,11 @@ public sealed class MemberClient : ICatalogSource, ICopyStreams
                         SeriesYear: parent?.ProductionYear,
                         SeriesProviderIds: parent?.ProviderIds,
                         Season: item.ParentIndexNumber,
-                        Episode: item.IndexNumber),
+                        Episode: item.IndexNumber,
+                        EpisodeEnd: item.IndexNumberEnd),
                     item.Id,
-                    Subtitles(item)));
+                    Subtitles(item),
+                    Media(item)));
             }
         }
 
@@ -268,6 +270,19 @@ public sealed class MemberClient : ICatalogSource, ICopyStreams
         {
             return null;
         }
+    }
+
+    /// <summary>Sums up a file (runtime, then its own streams in order); null when the owner reported neither.</summary>
+    private static string? Media(ItemDto item)
+    {
+        var streams = (item.MediaStreams ?? []).Where(s => !s.IsExternal).OrderBy(s => s.Index)
+            .Select(s => s.Language is null ? $"{s.Type}:{s.Codec}" : $"{s.Type}:{s.Codec}:{s.Language}").ToList();
+        if (item.RunTimeTicks is null && streams.Count == 0)
+        {
+            return null;
+        }
+
+        return string.Join('|', streams.Prepend(item.RunTimeTicks?.ToString(CultureInfo.InvariantCulture) ?? string.Empty));
     }
 
     private static List<ExternalSubtitle>? Subtitles(ItemDto item) =>
@@ -334,6 +349,8 @@ public sealed class MemberClient : ICatalogSource, ICopyStreams
         string? SeriesName,
         int? ParentIndexNumber,
         int? IndexNumber,
+        int? IndexNumberEnd,
+        long? RunTimeTicks,
         string? LocationType,
         PolicyDto? Policy = null,
         List<StreamDto>? MediaStreams = null);

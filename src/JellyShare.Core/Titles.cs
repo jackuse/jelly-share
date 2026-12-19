@@ -7,7 +7,10 @@ public enum TitleKind
     Episode,
 }
 
-/// <summary>A title as described by a Home server, independent of where its file lives.</summary>
+/// <summary>
+/// A title as described by a Home server, independent of where its file lives.
+/// EpisodeEnd is the last episode of a file holding several (S01E01-E02); null for one episode.
+/// </summary>
 public sealed record Title(
     TitleKind Kind,
     string Name,
@@ -17,13 +20,17 @@ public sealed record Title(
     int? SeriesYear = null,
     IReadOnlyDictionary<string, string>? SeriesProviderIds = null,
     int? Season = null,
-    int? Episode = null);
+    int? Episode = null,
+    int? EpisodeEnd = null);
 
 /// <summary>A subtitle file sitting next to a Copy on its owner's Home server.</summary>
 public sealed record ExternalSubtitle(int Index, string Codec, string? Language, bool IsForced, bool IsHearingImpaired);
 
-/// <summary>One entry of a Member's Catalog: a title, the item id on that Member's Home server, and its external subtitles.</summary>
-public sealed record CatalogEntry(Title Title, string ItemId, IReadOnlyList<ExternalSubtitle>? Subtitles = null);
+/// <summary>
+/// One entry of a Member's Catalog: a title, the item id on that Member's Home server, and its external subtitles.
+/// Media sums up the file (its streams and runtime): when it changes, the Home server must probe the title again.
+/// </summary>
+public sealed record CatalogEntry(Title Title, string ItemId, IReadOnlyList<ExternalSubtitle>? Subtitles = null, string? Media = null);
 
 /// <summary>Everything one Member's Home server makes visible to the Circle, and the Circle bitrate cap it was read under.</summary>
 public sealed record MemberCatalog(string Member, IReadOnlyList<CatalogEntry> Entries, long? BitrateCap = null);

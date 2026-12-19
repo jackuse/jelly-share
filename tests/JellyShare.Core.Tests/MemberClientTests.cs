@@ -23,10 +23,11 @@ public class MemberClientTests
                 _ when path.Contains("includeItemTypes=Movie,Episode", StringComparison.Ordinal) =>
                     """
                     {"Items":[
-                      {"Id":"m1","Name":"Dune","Type":"Movie","ProductionYear":2024,"ProviderIds":{"Tmdb":"693134"},"LocationType":"FileSystem",
+                      {"Id":"m1","Name":"Dune","Type":"Movie","ProductionYear":2024,"ProviderIds":{"Tmdb":"693134"},"LocationType":"FileSystem","RunTimeTicks":600000000,
                        "MediaStreams":[{"Type":"Video","Index":0},{"Type":"Subtitle","Index":2,"Codec":"subrip","Language":"fra","IsExternal":true,"IsForced":true,"IsHearingImpaired":false},
                                        {"Type":"Subtitle","Index":3,"Codec":"subrip","Language":"eng","IsExternal":false}]},
                       {"Id":"e1","Name":"System","Type":"Episode","SeriesId":"s1","SeriesName":"The Bear","ParentIndexNumber":1,"IndexNumber":1,"ProviderIds":{},"LocationType":"FileSystem"},
+                      {"Id":"e3","Name":"Two in one","Type":"Episode","SeriesId":"s1","SeriesName":"The Bear","ParentIndexNumber":1,"IndexNumber":3,"IndexNumberEnd":4,"ProviderIds":{},"LocationType":"FileSystem"},
                       {"Id":"e2","Name":"Missing","Type":"Episode","SeriesId":"s1","ParentIndexNumber":1,"IndexNumber":2,"LocationType":"Virtual"}
                     ],"TotalRecordCount":3}
                     """,
@@ -47,10 +48,14 @@ public class MemberClientTests
 
         var catalog = await client.GetCatalogAsync(new Uri("http://paul:8096/jf/"), "tok", CancellationToken.None);
 
-        Assert.Equal(2, catalog.Count);
+        Assert.Equal(3, catalog.Count);
         Assert.Equal(["movie-tmdb-693134"], TitleKeys.All(catalog[0].Title));
         var ep = catalog[1].Title;
         Assert.Equal(("The Bear", 2022, 1, 1), (ep.SeriesName, ep.SeriesYear, ep.Season, ep.Episode));
+        Assert.Equal((3, 4), (catalog[2].Title.Episode, catalog[2].Title.EpisodeEnd));
+        // The file's own streams and runtime sum it up; external subtitles are handled apart.
+        Assert.Equal("600000000|Video:|Subtitle:subrip:eng", catalog[0].Media);
+        Assert.Null(catalog[1].Media);
         Assert.Equal("episode-tvdb-403245-s01e01", TitleKeys.Primary(ep));
         Assert.All(server.Requests, r => Assert.Contains("Token=\"tok\"", r.Headers.Authorization!.Parameter, StringComparison.Ordinal));
     }

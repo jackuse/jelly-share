@@ -5,3 +5,4 @@ spikes/*/data/
 spikes/*/media/
 spikes/*/last-run.json
 __pycache__/
+.vscode

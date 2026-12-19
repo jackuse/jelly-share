@@ -77,7 +77,9 @@ public static partial class CirclePlanner
         var (folder, seriesName) = seriesFolder(episode);
         var s = episode.Season!.Value;
         var e = episode.Episode!.Value;
-        return string.Create(CultureInfo.InvariantCulture, $"{ShowsFolder}/{folder}/Season {s:00}/{seriesName} S{s:00}E{e:00}.strm");
+        // A file holding several episodes keeps its range, so the viewer's Jellyfin lists every one of them.
+        var end = episode.EpisodeEnd is { } last && last > e ? string.Create(CultureInfo.InvariantCulture, $"-E{last:00}") : string.Empty;
+        return string.Create(CultureInfo.InvariantCulture, $"{ShowsFolder}/{folder}/Season {s:00}/{seriesName} S{s:00}E{e:00}{end}.strm");
     }
 
     /// <summary>

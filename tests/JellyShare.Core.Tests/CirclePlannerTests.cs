@@ -154,6 +154,16 @@ public class CirclePlannerTests
     }
 
     [Fact]
+    public void A_file_holding_two_episodes_is_named_with_both_so_the_viewer_sees_both()
+    {
+        var twoInOne = Ep("Severance", 2022, 1, 1, ("Tvdb", "371980")) with { EpisodeEnd = 2 };
+
+        var plan = CirclePlanner.Plan([], [Catalog("paul", (twoInOne, "p1"))]);
+
+        Assert.Equal("shows/Severance (2022) [tvdbid-371980]/Season 01/Severance S01E01-E02.strm", Assert.Single(plan).RelativePath);
+    }
+
+    [Fact]
     public void A_year_that_is_part_of_the_title_is_kept()
     {
         var plan = CirclePlanner.Plan([], [Catalog("paul", (Movie("Blade Runner 2049", 2017, ("Tmdb", "335984")), "p1"))]);

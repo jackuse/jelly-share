@@ -35,11 +35,6 @@ clip "$SPIKE/media/c" "movies/Cosmos Laundromat (2015) [tmdbid-358332]/Cosmos La
 # A (viewer) owns Sintel itself: it must NOT appear as a Remote title.
 clip "$SPIKE/media/a" "movies/Sintel (2010) [tmdbid-45745]/Sintel (2010) [tmdbid-45745].mkv"
 
-# Build and install the plugin on A.
-"$ROOT/scripts/dotnet.sh" build src/Jellyfin.Plugin.JellyShare -c Release -o /repo/build/plugin 2>&1 | grep -E "error|Build succeeded" | sort -u
-DEST="$SPIKE/data/a/config/plugins/JellyShare_0.1.0.0"
-rm -rf "$DEST" && mkdir -p "$DEST"
-cp "$ROOT/build/plugin/Jellyfin.Plugin.JellyShare.dll" "$ROOT/build/plugin/JellyShare.Core.dll" "$DEST/"
-podman restart jelly-a >/dev/null
+bash "$ROOT/tests/integration/install_plugin.sh"
 
 python3 -I "$ROOT/tests/integration/sync_check.py" "$SPIKE"

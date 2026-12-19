@@ -12,7 +12,8 @@ public sealed record CircleLibrary(string Name, LibraryKind Kind, string Path);
 
 /// <summary>What one Sync did.</summary>
 /// <param name="Reprobe">.strm files the Home server must probe again: their stream format may have changed (an owner's
-/// Circle bitrate cap changed) or they got new subtitle files, which the Home server only notices when it probes.</param>
+/// Circle bitrate cap changed, the owner replaced the file, or the title now plays from another file) or they got new
+/// subtitle files, which the Home server only notices when it probes.</param>
 public sealed record SyncReport(
     IReadOnlyDictionary<string, MemberStatus> Members,
     int RemoteTitles,
@@ -65,6 +66,7 @@ public sealed class CircleSync
         var statuses = new Dictionary<string, MemberStatus>(StringComparer.Ordinal);
         var catalogs = new List<MemberCatalog>();
         var capChanged = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var mediaChanged = new HashSet<(string Member, string ItemId)>();
 
         foreach (var member in memberList)
         {
@@ -88,9 +90,22 @@ public sealed class CircleSync
                     break;
                 case CatalogResult.Read read:
                     states[member.Name] = new MemberState(MemberStatus.Reachable, null, read.Entries.Count, read.BitrateCap, now);
-                    if (_cache.Load(member.Name) is { } previous && previous.BitrateCap != read.BitrateCap)
+                    if (_cache.Load(member.Name) is { } previous)
                     {
-                        capChanged.Add(member.Name);
+                        if (previous.BitrateCap != read.BitrateCap)
+                        {
+                            capChanged.Add(member.Name);
+                        }
+
+                        // The owner replaced a file in place (other tracks, another runtime): same item, other media.
+                        var before = previous.Entries.GroupBy(e => e.ItemId).ToDictionary(g => g.Key, g => g.First().Media, StringComparer.Ordinal);
+                        foreach (var e in read.Entries)
+                        {
+                            if (e.Media is not null && before.GetValueOrDefault(e.ItemId) is { } old && old != e.Media)
+                            {
+                                mediaChanged.Add((member.Name, e.ItemId));
+                            }
+                        }
                     }
 
                     var catalog = new MemberCatalog(member.Name, read.Entries, read.BitrateCap);
@@ -116,6 +131,11 @@ public sealed class CircleSync
         _cache.Prune(memberList.Select(m => m.Name));
 
         var plan = CirclePlanner.Plan(ownTitles, catalogs);
+        var lastIndex = CopyIndex.Load(_dataFolder);
+        bool MustReprobe(RemoteTitle t) =>
+            t.Copies.Any(c => capChanged.Contains(c.Member) || mediaChanged.Contains((c.Member, c.ItemId)))
+            // Played from another file than at the last Sync (a new file at the owner, or another owner): other format.
+            || (lastIndex.GetValueOrDefault(t.Key) is { Count: > 0 } last && last[0] != t.Copies[0]);
         var entries = catalogs
             .SelectMany(c => c.Entries.Select(e => (c.Member, Entry: e)))
             .GroupBy(x => (x.Member, x.Entry.ItemId))
@@ -129,7 +149,7 @@ public sealed class CircleSync
             var titles = plan.Where(t => t.RelativePath.StartsWith(prefix, StringComparison.Ordinal)).ToList();
             var subtitles = SubtitleTargets(titles, prefix, entries);
             reprobe.AddRange(plan
-                .Where(t => t.RelativePath.StartsWith(prefix, StringComparison.Ordinal) && t.Copies.Any(c => capChanged.Contains(c.Member)))
+                .Where(t => t.RelativePath.StartsWith(prefix, StringComparison.Ordinal) && MustReprobe(t))
                 .Select(t => Path.GetFullPath(Path.Combine(library.Path, t.RelativePath[prefix.Length..]))));
             var applied = StrmFolder.Apply(
                 library.Path,
