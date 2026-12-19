@@ -46,6 +46,10 @@ public class Plugin : BasePlugin<PluginConfiguration>, IHasWebPages
     /// <summary>Folder holding the Circle libraries (one sub-folder per library).</summary>
     public string CircleRoot => Path.Combine(DataFolderPath, "circle");
 
+    /// <summary>The Members as configured, with their tokens.</summary>
+    public IEnumerable<Member> Members() =>
+        Configuration.Members.Select(m => new Member(m.Name, new Uri(m.BaseUrl.EndsWith('/') ? m.BaseUrl : m.BaseUrl + "/"), m.Token));
+
     /// <summary>The playback address in use: the one set by hand, or this server's own HTTP port and base URL.</summary>
     public string PlaybackBaseUrl(IConfigurationManager server)
     {

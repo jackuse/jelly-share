@@ -100,13 +100,19 @@ What it covers: the Sync and deduplication, subtitles, revoked and re-added acco
 ./tests/integration/playback.sh
 ```
 
-`playback.sh` tests playback features with C as the owner, from its own *Playback* libraries, so the Sync suite's titles are untouched. It generates a movie with two audio tracks, PGS subtitles (written by `make_pgs.py`, since ffmpeg cannot encode PGS) and embedded text subtitles, and a series with a file holding two episodes and a special. It checks the audio track choice, PGS burnt in by A, embedded subtitles served as WebVTT, resuming in the playlist, what remains over the cap, a file holding two episodes, specials, next up, a file the owner replaces, and parental ratings. It removes carol from A at the end. About 6 minutes.
+`playback.sh` tests playback features with C as the owner, from its own *Playback* libraries, so the Sync suite's titles are untouched. It generates a movie with two audio tracks, PGS subtitles (written by `make_pgs.py`, since ffmpeg cannot encode PGS) and embedded text subtitles, and a series with a file holding two episodes and a special. It checks an intro marker relayed from the owner (written in C's database, with Jelly Share also installed on C), the audio track choice, PGS burnt in by A, embedded subtitles served as WebVTT, resuming in the playlist, what remains over the cap, a file holding two episodes, specials, next up, a file the owner replaces, and parental ratings. It removes carol from A at the end. About 6 minutes.
 
 ```bash
 ./tests/integration/release.sh
 ```
 
 `release.sh` builds versions 0.1.0.0 and 0.2.0.0 into `build/release-test/` (never the real `build/release/`), serves it from a `jshare-repo` container on the test network, and adds that repository to B. It installs 0.1.0.0 from the catalog, sets up a Member and a playback address, then lets Jellyfin's *Update Plugins* task move it to 0.2.0.0. It checks that nothing was lost, then uninstalls. About 2 minutes.
+
+```bash
+./tests/manual/phase3.sh
+```
+
+`phase3.sh` walks you through the checks only a human can run, on real clients and real machines: Android TV, a mobile app, downloads, Kodi with JellyCon, Chromecast, DLNA, SyncPlay, and two machines over Tailscale (start time, the owner's upload, probe traffic). It records pass, fail or skip and a note for each check in `tests/manual/phase3-results.env` (not committed). A re-run offers the previous answers.
 
 `spikes/03-probe-load/run.py` measures how long A takes to probe N new Remote titles and what B sends for it ([docs/spikes/03-probe-load.md](docs/spikes/03-probe-load.md)).
 

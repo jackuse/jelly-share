@@ -32,5 +32,9 @@ episode "shows/Severance (2022) [tvdbid-371980]/Season 01/Severance S01E01-E02.m
 episode "shows/Severance (2022) [tvdbid-371980]/Season 01/Severance S01E03.mkv"
 episode "shows/Severance (2022) [tvdbid-371980]/Season 00/Severance S00E01.mkv"
 
-bash "$ROOT/tests/integration/install_plugin.sh"
+# On C too: Jellyfin only serves an item's markers when the provider that made them is installed, and the test
+# writes C's markers under Jelly Share's provider (a real owner would have Intro Skipper).
+# A asks an owner about a title without markers again only a day later: start from a clean marker log.
+rm -f "$SPIKE/data/a/config/plugins/Jellyfin.Plugin.JellyShare/markers.log"
+bash "$ROOT/tests/integration/install_plugin.sh" a c
 python3 -I "$ROOT/tests/integration/playback_check.py" "$SPIKE"

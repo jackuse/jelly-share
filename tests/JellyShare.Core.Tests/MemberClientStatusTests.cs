@@ -53,4 +53,21 @@ public class MemberClientStatusTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             new MemberClient(new HttpClient(new Unreachable()), "dev").ReadAsync(Paul, cts.Token));
     }
+
+    private static Task<MarkersResult> Markers(HttpMessageHandler handler) =>
+        new MemberClient(new HttpClient(handler), "dev").ReadMarkersAsync(Paul, "i1", CancellationToken.None);
+
+    [Fact]
+    public async Task An_owner_without_the_markers_api_has_no_markers() =>
+        Assert.Empty(Assert.IsType<MarkersResult.Read>(await Markers(new Answer(() => new HttpResponseMessage(HttpStatusCode.NotFound)))).Markers);
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized)]
+    [InlineData(HttpStatusCode.InternalServerError)]
+    public async Task Markers_that_cannot_be_read_are_unavailable(HttpStatusCode code) =>
+        Assert.IsType<MarkersResult.Unavailable>(await Markers(new Answer(() => new HttpResponseMessage(code))));
+
+    [Fact]
+    public async Task Markers_of_an_unreachable_owner_are_unavailable() =>
+        Assert.IsType<MarkersResult.Unavailable>(await Markers(new Unreachable()));
 }

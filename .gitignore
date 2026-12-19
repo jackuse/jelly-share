@@ -6,3 +6,4 @@ spikes/*/media/
 spikes/*/last-run.json
 __pycache__/
 .vscode
+tests/manual/phase3-results.env

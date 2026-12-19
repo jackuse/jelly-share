@@ -32,6 +32,8 @@ public class MemberClientTests
                     ],"TotalRecordCount":3}
                     """,
                 _ when path.StartsWith("/jf/Videos/m1/m1/Subtitles/2/Stream.srt", StringComparison.Ordinal) => "1\n00:00:01,000 --> 00:00:02,000\nBonjour\n",
+                _ when path.StartsWith("/jf/MediaSegments/m1", StringComparison.Ordinal) =>
+                    """{"Items":[{"Id":"x","ItemId":"m1","Type":"Intro","StartTicks":10000000,"EndTicks":600000000},{"Id":"y","ItemId":"m1","Type":"Outro","StartTicks":30000000000,"EndTicks":31000000000}],"TotalRecordCount":2}""",
                 _ when path.StartsWith("/jf/Users/AuthenticateByName", StringComparison.Ordinal) =>
                     """{"AccessToken":"tok","User":{"Id":"u1"}}""",
                 _ => throw new InvalidOperationException("unexpected " + path),
@@ -91,5 +93,16 @@ public class MemberClientTests
         var session = await client.AuthenticateAsync(new Uri("http://paul:8096/jf/"), "circle-me", "pw", CancellationToken.None);
 
         Assert.Equal(new CircleSession("tok", "u1"), session);
+    }
+
+    [Fact]
+    public async Task Markers_of_a_copy_are_read_from_its_owner()
+    {
+        var client = new MemberClient(new HttpClient(new FakeServer()), "dev1");
+        var paul = new Member("paul", new Uri("http://paul:8096/jf/"), "tok");
+
+        var read = Assert.IsType<MarkersResult.Read>(await client.ReadMarkersAsync(paul, "m1", CancellationToken.None));
+
+        Assert.Equal([new Marker("Intro", 10_000_000, 600_000_000), new Marker("Outro", 30_000_000_000, 31_000_000_000)], read.Markers);
     }
 }

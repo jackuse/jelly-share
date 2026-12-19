@@ -128,6 +128,6 @@ Each Remote title is a `.strm` file holding an address of the plugin on your own
 - After the owner changes the bitrate cap, a play can fail until the next Sync.
 - Only external text subtitles (SRT, ASS/SSA, WebVTT) are copied, and only those of the first Copy.
 - Over the owner's bitrate cap, a Remote title has one audio track (the owner's default) and no embedded subtitles. Under the cap, every track is there.
-- No trickplay thumbnails, chapter images or intro markers on Remote titles.
+- No trickplay thumbnails or chapter images on Remote titles. Intro and credits markers do come from the owner, if their server has them (for example with the Intro Skipper plugin): *Skip intro* then shows on your side too.
 - Parental ratings work as for your own titles. A Remote title with no rating is shown to everyone unless the user's *Block items with no rating* option is set.
 - Tested on the web client. Android TV and mobile clients are not checked yet.

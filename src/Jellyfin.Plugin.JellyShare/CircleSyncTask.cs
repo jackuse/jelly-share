@@ -62,7 +62,7 @@ public sealed class CircleSyncTask : IScheduledTask
             plugin.DataFolderPath,
             plugin.PlayUrls(_server));
 
-        var members = config.Members.Select(m => new Member(m.Name, new Uri(m.BaseUrl.EndsWith('/') ? m.BaseUrl : m.BaseUrl + "/"), m.Token));
+        var members = plugin.Members();
         var report = await sync.RunAsync(OwnTitles(plugin.CircleRoot), members, cancellationToken).ConfigureAwait(false);
         progress.Report(80);
 

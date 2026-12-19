@@ -2,7 +2,7 @@
 
 argv: spike folder.
 """
-import json, os, re, subprocess, sys, time, urllib.parse, urllib.request
+import hashlib, json, os, re, sqlite3, subprocess, sys, time, urllib.parse, urllib.request, uuid
 
 sys.path.insert(0, sys.argv[1])
 from setup import A, C, PROFILE, PW, call, library, login, user, wait  # spike helpers
@@ -28,6 +28,21 @@ for _ in range(150):
     if len(seen) >= 4 and all(i.get("ProviderIds", {}).get("Tmdb") or i.get("SeriesId") for i in seen):
         break
     time.sleep(2)
+
+# ---- Owner side: an intro marker on episode 3, before A can ask for it ------------------------------------
+# Jellyfin has no API to write markers: C gets one straight in its database, under Jelly Share's provider (installed
+# on C by playback.sh), since Jellyfin serves only the markers of an installed provider. The provider id is the MD5 of
+# its lower-case name over UTF-16, read as a .NET Guid.
+INTRO = (10_000_000, 30_000_000)  # 1 s to 3 s
+e3_c = next(i for i in seen if i.get("ParentIndexNumber") == 1 and i.get("IndexNumber") == 3)
+provider_id = uuid.UUID(bytes_le=hashlib.md5("jelly share".encode("utf-16-le")).digest()).hex
+db = sqlite3.connect(os.path.join(sys.argv[1], "data/c/config/data/jellyfin.db"), timeout=30)
+with db:
+    db.execute("INSERT OR REPLACE INTO MediaSegments (Id, EndTicks, ItemId, SegmentProviderId, StartTicks, Type) VALUES (?, ?, ?, ?, ?, 5)",
+               (str(uuid.uuid5(uuid.NAMESPACE_URL, "jellyshare-test-intro")).upper(), INTRO[1], str(uuid.UUID(e3_c["Id"])).upper(), provider_id, INTRO[0]))  # Jellyfin stores Guids upper-case
+db.close()
+on_c = call(C, "GET", f"/MediaSegments/{e3_c['Id']}", token=ctok)["Items"]
+check([(x["Type"], x["StartTicks"], x["EndTicks"]) for x in on_c] == [("Intro", *INTRO)], f"C serves the intro marker of episode 3 to the Circle account ({on_c})")
 
 def tasks_idle():
     time.sleep(1)
@@ -112,6 +127,15 @@ try:
     finally:
         make_e3(False)
         run_sync()
+
+    # ---- Intro marker relayed from the owner ---------------------------------------------------------------
+    seg_task = next(t for t in call(A, "GET", "/ScheduledTasks", token=ta) if t["Key"] == "TaskExtractMediaSegments")
+    call(A, "POST", f"/ScheduledTasks/Running/{seg_task['Id']}", token=ta, raw=True)
+    tasks_idle()
+    e3_a = next(i for i in items("Episode") if i.get("ParentIndexNumber") == 1 and i.get("IndexNumber") == 3)
+    on_a = call(A, "GET", f"/MediaSegments/{e3_a['Id']}", token=vtok)["Items"]
+    check([(x["Type"], x["StartTicks"], x["EndTicks"]) for x in on_a] == [("Intro", *INTRO)],
+          f"the owner's intro marker reaches the viewer, so clients offer Skip intro ({on_a})")
 
     # ---- Audio tracks and subtitles of a Remote movie -----------------------------------------------------
     # A TV-like profile that plays nothing directly, so A itself picks the tracks (a browser given the raw file picks them itself).

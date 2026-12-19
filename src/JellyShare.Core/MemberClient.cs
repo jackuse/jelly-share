@@ -11,7 +11,7 @@ namespace JellyShare.Core;
 public sealed record CircleSession(string Token, string UserId);
 
 /// <summary>Talks to another Member's Home server through the Jellyfin REST API, as their Circle account.</summary>
-public sealed class MemberClient : ICatalogSource, ICopyStreams
+public sealed class MemberClient : ICatalogSource, ICopyStreams, IMarkerSource
 {
     private const int PageSize = 500;
     private readonly HttpClient _http;
@@ -110,6 +110,35 @@ public sealed class MemberClient : ICatalogSource, ICopyStreams
         catch (Exception ex) when (!ct.IsCancellationRequested && ex is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException or NotSupportedException)
         {
             return new CopyOpen.Unavailable(MemberStatus.Offline, ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// Reads a Copy's intro and credits markers (Jellyfin's media segments). A 404 is an owner whose Jellyfin has no such
+    /// API, so no markers; anything else that fails is Unavailable.
+    /// </summary>
+    public async Task<MarkersResult> ReadMarkersAsync(Member member, string itemId, CancellationToken ct)
+    {
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, new Uri(member.BaseUrl, $"MediaSegments/{Uri.EscapeDataString(itemId)}"));
+            req.Headers.Authorization = Auth(member.Token);
+            using var res = await _http.SendAsync(req, ct).ConfigureAwait(false);
+            if (res.StatusCode == HttpStatusCode.NotFound)
+            {
+                return new MarkersResult.Read([]);
+            }
+
+            res.EnsureSuccessStatusCode();
+            var page = await res.Content.ReadFromJsonAsync<SegmentsPage>(ct).ConfigureAwait(false);
+            return new MarkersResult.Read((page?.Items ?? [])
+                .Where(x => x.Type is not null && x.EndTicks > x.StartTicks)
+                .Select(x => new Marker(x.Type!, x.StartTicks, x.EndTicks))
+                .ToList());
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is HttpRequestException or TaskCanceledException or JsonException or NotSupportedException)
+        {
+            return new MarkersResult.Unavailable(ex.Message);
         }
     }
 
@@ -336,6 +365,10 @@ public sealed class MemberClient : ICatalogSource, ICopyStreams
     private sealed record MediaSourceDto(string Id, bool SupportsDirectStream, bool SupportsDirectPlay, string? TranscodingUrl);
 
     private sealed record PlaybackInfoDto(List<MediaSourceDto> MediaSources);
+
+    private sealed record SegmentsPage(List<SegmentDto>? Items);
+
+    private sealed record SegmentDto(string? Type, long StartTicks, long EndTicks);
 
     private sealed record ItemsPage(List<ItemDto> Items, int TotalRecordCount);
 
