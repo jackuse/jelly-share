@@ -110,6 +110,8 @@ A Remote title plays like any other. The detail page shows its runtime, its code
 
 If the owner's server is offline, the title stays listed. Playback then uses another Member's Copy, or shows an error.
 
+If a friend's server suddenly shares less than half the titles it shared before (a library being rebuilt, access unticked by mistake), the plugin keeps the previous list for one Sync and says why on the Member's card. The drop is applied at the next Sync if it is still there. When titles come back, they keep their watched state and favourites.
+
 ## Removing a Member
 
 1. Viewer side: open the Member's card and press **Remove from the Circle**. Their titles disappear at the next Sync.
@@ -117,7 +119,7 @@ If the owner's server is offline, the title stays listed. Playback then uses ano
 
 ## Playback address
 
-Each Remote title is a `.strm` file holding an address of the plugin on your own server, which only your server fetches. By default it follows Jellyfin's own HTTP port and base URL (**Dashboard → Networking**), for example `http://localhost:8096`. If that cannot work in your setup, set **Playback address** on the Jelly Share page; the `.strm` files are rewritten at the next Sync.
+Each Remote title is a `.strm` file holding an address of the plugin on your own server, which only your server fetches. The address carries a secret generated at install, so a reverse proxy or `tailscale serve` on the same machine does not open it to other people. By default it follows Jellyfin's own HTTP port and base URL (**Dashboard → Networking**), for example `http://localhost:8096`. If that cannot work in your setup, set **Playback address** on the Jelly Share page; the `.strm` files are rewritten at the next Sync.
 
 ## Current limits
 

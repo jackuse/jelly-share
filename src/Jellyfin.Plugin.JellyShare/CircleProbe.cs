@@ -1,4 +1,5 @@
 using Jellyfin.Data.Enums;
+using JellyShare.Core;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Providers;
@@ -26,7 +27,8 @@ internal static class CircleProbe
 }
 
 /// <summary>
-/// After each library scan, probes the Remote titles never probed yet (no runtime), so a freshly synced title
+/// After each library scan, drops Circle items whose .strm is gone (CircleCleanup), then probes the Remote titles
+/// never probed yet (no runtime), so a freshly synced title
 /// shows its runtime and subtitle tracks before anyone plays it.
 /// </summary>
 public sealed class CircleProbeTask : ILibraryPostScanTask
@@ -51,6 +53,8 @@ public sealed class CircleProbeTask : ILibraryPostScanTask
             return Task.CompletedTask;
         }
 
+        CircleCleanup.RemoveGone(_library, plugin.CircleRoot, _log);
+
         var unprobed = _library.GetItemList(new InternalItemsQuery
             {
                 IncludeItemTypes = [BaseItemKind.Movie, BaseItemKind.Episode],
@@ -60,14 +64,21 @@ public sealed class CircleProbeTask : ILibraryPostScanTask
             .Where(i => i.Path is { } p && p.StartsWith(plugin.CircleRoot, StringComparison.Ordinal) && i.RunTimeTicks is null or 0)
             .ToList();
 
-        foreach (var item in unprobed)
+        // A title with no reachable Copy would only fail, and be queued again at the next scan: it waits instead.
+        var index = CopyIndex.Load(plugin.DataFolderPath);
+        var state = CircleState.Load(plugin.DataFolderPath);
+        var worth = unprobed.Where(i => File.Exists(i.Path) && ProbePlan.HasReachableCopy(File.ReadAllText(i.Path), index, state)).ToList();
+        foreach (var item in worth)
         {
             CircleProbe.Queue(_providers, _fileSystem, item, RefreshPriority.Low);
         }
 
         if (unprobed.Count > 0)
         {
-            _log.LogInformation("Jelly Share: probing {Count} Remote titles never probed yet", unprobed.Count);
+            _log.LogInformation(
+                "Jelly Share: probing {Count} Remote titles never probed yet ({Waiting} wait for their owner to be reachable)",
+                worth.Count,
+                unprobed.Count - worth.Count);
         }
 
         progress.Report(100);

@@ -10,8 +10,8 @@ namespace Jellyfin.Plugin.JellyShare.Api;
 
 /// <summary>
 /// The URL inside every Circle .strm file. Only this Home server fetches it (clients are forced through the server,
-/// docs/spikes/01-forced-relay.md), so it answers loopback requests only: it carries no token and must not be a
-/// way into friends' Catalogs for anyone who can reach this server.
+/// docs/spikes/01-forced-relay.md), so it answers loopback requests carrying this install's secret only (PlayLinks).
+/// It carries no Circle account token and must not be a way into friends' Catalogs for anyone who can reach this server.
 /// </summary>
 [ApiController]
 [Route(CircleSync.PlayRoute)]
@@ -33,7 +33,7 @@ public class PlayController : ControllerBase
     [HttpHead("{key}")]
     public async Task Play(string key, CancellationToken ct)
     {
-        if (HttpContext.Connection.RemoteIpAddress is not { } ip || !IPAddress.IsLoopback(ip))
+        if (!IsThisServer())
         {
             Response.StatusCode = StatusCodes.Status403Forbidden;
             return;
@@ -43,7 +43,7 @@ public class PlayController : ControllerBase
         var config = plugin.Configuration;
         var client = new MemberClient(_http.CreateClient(), config.DeviceId);
         var members = config.Members.Select(m => new Member(m.Name, new Uri(m.BaseUrl.EndsWith('/') ? m.BaseUrl : m.BaseUrl + "/"), m.Token));
-        var playback = new CirclePlayback(client, CopyIndex.Load(plugin.DataFolderPath), plugin.PlaybackBaseUrl(_server));
+        var playback = new CirclePlayback(client, CopyIndex.Load(plugin.DataFolderPath), plugin.PlayUrls(_server));
         await WriteAsync(key, await playback.OpenAsync(key, members, Range, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
     }
 
@@ -51,7 +51,7 @@ public class PlayController : ControllerBase
     [HttpGet("{key}/segment/{fileName}")]
     public async Task Segment(string key, [FromQuery(Name = "m")] string member, [FromQuery(Name = "p")] string path, CancellationToken ct)
     {
-        if (HttpContext.Connection.RemoteIpAddress is not { } ip || !IPAddress.IsLoopback(ip))
+        if (!IsThisServer())
         {
             Response.StatusCode = StatusCodes.Status403Forbidden;
             return;
@@ -61,9 +61,17 @@ public class PlayController : ControllerBase
         var config = plugin.Configuration;
         var client = new MemberClient(_http.CreateClient(), config.DeviceId);
         var members = config.Members.Select(m => new Member(m.Name, new Uri(m.BaseUrl.EndsWith('/') ? m.BaseUrl : m.BaseUrl + "/"), m.Token));
-        var playback = new CirclePlayback(client, CopyIndex.Load(plugin.DataFolderPath), plugin.PlaybackBaseUrl(_server));
+        var playback = new CirclePlayback(client, CopyIndex.Load(plugin.DataFolderPath), plugin.PlayUrls(_server));
         await WriteAsync(key, await playback.OpenSegmentAsync(key, member, path, members, Range, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// Only this Home server's own media pipeline may call: from loopback, with this install's secret.
+    /// Loopback alone is not enough behind a reverse proxy or `tailscale serve` on the same host.
+    /// </summary>
+    private bool IsThisServer() =>
+        HttpContext.Connection.RemoteIpAddress is { } ip && IPAddress.IsLoopback(ip)
+        && Plugin.Instance!.PlayUrls(_server).Accepts(Request.Query[PlayLinks.SecretParameter].ToString());
 
     private string? Range => Request.Headers.Range.ToString() is { Length: > 0 } r ? r : null;
 

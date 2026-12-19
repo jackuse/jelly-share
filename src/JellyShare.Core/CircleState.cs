@@ -7,7 +7,8 @@ namespace JellyShare.Core;
 /// <param name="Reason">Why the Member is Offline or Revoked; null when Reachable.</param>
 /// <param name="Titles">Titles in the Catalog in use: the fresh one, the cached one when Offline, none when Revoked.</param>
 /// <param name="LastReachable">When a Sync last read this Member's Catalog; null if never.</param>
-public sealed record MemberState(MemberStatus Status, string? Reason, int Titles, long? BitrateCap, DateTimeOffset? LastReachable);
+/// <param name="HeldDrop">Size of a Catalog that dropped sharply and was not applied yet (CircleSync); null if none.</param>
+public sealed record MemberState(MemberStatus Status, string? Reason, int Titles, long? BitrateCap, DateTimeOffset? LastReachable, int? HeldDrop = null);
 
 /// <summary>What the last Sync saw of the Circle. Written by every Sync, read by the config page.</summary>
 public sealed record CircleState(DateTimeOffset? LastSync, int RemoteTitles, IReadOnlyDictionary<string, MemberState> Members)

@@ -53,7 +53,7 @@ public sealed class CircleSyncTests : IDisposable
     private static CatalogEntry Episode(string series, string tvdb, int s, int e, string id) =>
         new(new Title(TitleKind.Episode, "ep", null, new Dictionary<string, string>(), series, 2022, new Dictionary<string, string> { ["Tvdb"] = tvdb }, s, e), id);
 
-    private CircleSync Sync() => new(_source, Path.Combine(_dir, "circle"), Path.Combine(_dir, "data"), "http://localhost:8096/");
+    private CircleSync Sync() => new(_source, Path.Combine(_dir, "circle"), Path.Combine(_dir, "data"), new PlayLinks("http://localhost:8096/", "sec"));
 
     private Task<SyncReport> Run(params Member[] members) => Sync().RunAsync([], members, CancellationToken.None);
 
@@ -76,7 +76,7 @@ public sealed class CircleSyncTests : IDisposable
             ["movies/Dune (2024) [tmdbid-693134]/Dune (2024) [tmdbid-693134].strm", "shows/Silo (2022) [tvdbid-403245]/Season 01/Silo S01E01.strm"],
             Strms());
         var strm = File.ReadAllText(Path.Combine(_dir, "circle", Strms()[0]));
-        Assert.Equal("http://localhost:8096/JellyShare/Play/movie-tmdb-693134\n", strm);
+        Assert.Equal("http://localhost:8096/JellyShare/Play/movie-tmdb-693134?s=sec\n", strm);
     }
 
     [Fact]
@@ -154,6 +154,62 @@ public sealed class CircleSyncTests : IDisposable
         _source.Answers["paul"] = new CatalogResult.Offline("timeout");
         await Run(Paul);
         Assert.Empty(Strms());
+    }
+
+    private static CatalogEntry[] Movies(int count) =>
+        Enumerable.Range(1, count).Select(i => Movie("M" + i, (1000 + i).ToString(System.Globalization.CultureInfo.InvariantCulture), "p" + i)).ToArray();
+
+    private MemberState StateOf(string member) => CircleState.Load(Path.Combine(_dir, "data")).Members[member];
+
+    [Fact]
+    public async Task A_catalog_that_lost_more_than_half_its_titles_is_held_for_one_sync()
+    {
+        // An owner's server can briefly answer with a partial Catalog (rebuilt library, access unticked by mistake):
+        // dropping everything at once would empty the viewer's Circle libraries for a whole Sync interval.
+        _source.Answers["paul"] = new CatalogResult.Read(Movies(10));
+        await Run(Paul);
+
+        _source.Answers["paul"] = new CatalogResult.Read(Movies(2));
+        var held = await Run(Paul);
+        Assert.Equal(10, Strms().Length);
+        Assert.Equal(MemberStatus.Reachable, held.Members["paul"]);
+        Assert.Equal(10, StateOf("paul").Titles);
+        Assert.Contains("10 to 2", StateOf("paul").Reason, StringComparison.Ordinal);
+
+        // The next Sync sees the same drop: it was real.
+        await Run(Paul);
+        Assert.Equal(2, Strms().Length);
+        Assert.Null(StateOf("paul").Reason);
+    }
+
+    [Fact]
+    public async Task A_held_drop_that_recovers_is_forgotten()
+    {
+        _source.Answers["paul"] = new CatalogResult.Read(Movies(10));
+        await Run(Paul);
+        _source.Answers["paul"] = new CatalogResult.Read([]);
+        await Run(Paul);
+
+        _source.Answers["paul"] = new CatalogResult.Read(Movies(10));
+        await Run(Paul);
+        _source.Answers["paul"] = new CatalogResult.Read([]);
+        await Run(Paul);
+
+        Assert.Equal(10, Strms().Length); // a new drop is held again, not applied on the strength of the old one
+    }
+
+    [Theory]
+    [InlineData(10, 5)] // half: applied at once
+    [InlineData(3, 0)] // tiny Catalogs are not guarded
+    public async Task Smaller_drops_apply_at_once(int before, int after)
+    {
+        _source.Answers["paul"] = new CatalogResult.Read(Movies(before));
+        await Run(Paul);
+
+        _source.Answers["paul"] = new CatalogResult.Read(Movies(after));
+        await Run(Paul);
+
+        Assert.Equal(after, Strms().Length);
     }
 
     [Fact]

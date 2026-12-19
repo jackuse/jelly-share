@@ -35,16 +35,16 @@ public sealed class CircleSync
 
     private readonly ICatalogSource _source;
     private readonly string _dataFolder;
-    private readonly string _playbackBaseUrl;
+    private readonly PlayLinks _links;
     private readonly CatalogCache _cache;
     private readonly Func<DateTimeOffset> _clock;
 
-    public CircleSync(ICatalogSource source, string circleRoot, string dataFolder, string playbackBaseUrl, Func<DateTimeOffset>? clock = null)
+    public CircleSync(ICatalogSource source, string circleRoot, string dataFolder, PlayLinks links, Func<DateTimeOffset>? clock = null)
     {
         _source = source;
         _clock = clock ?? (() => DateTimeOffset.UtcNow);
         _dataFolder = dataFolder;
-        _playbackBaseUrl = playbackBaseUrl.TrimEnd('/');
+        _links = links;
         _cache = new CatalogCache(Path.Combine(dataFolder, "catalogs"));
         Libraries =
         [
@@ -73,6 +73,19 @@ public sealed class CircleSync
             var lastReachable = lastState.GetValueOrDefault(member.Name)?.LastReachable;
             switch (result)
             {
+                case CatalogResult.Read read when _cache.Load(member.Name) is { } last
+                                                  && IsSharpDrop(last.Entries.Count, read.Entries.Count)
+                                                  && lastState.GetValueOrDefault(member.Name)?.HeldDrop is null:
+                    // Held for one Sync: applied only if the next Sync sees the drop too.
+                    catalogs.Add(last);
+                    states[member.Name] = new MemberState(
+                        MemberStatus.Reachable,
+                        $"Catalog dropped from {last.Entries.Count} to {read.Entries.Count} titles: kept the last one until the next Sync confirms it",
+                        last.Entries.Count,
+                        last.BitrateCap,
+                        now,
+                        HeldDrop: read.Entries.Count);
+                    break;
                 case CatalogResult.Read read:
                     states[member.Name] = new MemberState(MemberStatus.Reachable, null, read.Entries.Count, read.BitrateCap, now);
                     if (_cache.Load(member.Name) is { } previous && previous.BitrateCap != read.BitrateCap)
@@ -120,7 +133,7 @@ public sealed class CircleSync
                 .Select(t => Path.GetFullPath(Path.Combine(library.Path, t.RelativePath[prefix.Length..]))));
             var applied = StrmFolder.Apply(
                 library.Path,
-                titles.ToDictionary(t => t.RelativePath[prefix.Length..], t => $"{_playbackBaseUrl}/{PlayRoute}/{t.Key}\n"),
+                titles.ToDictionary(t => t.RelativePath[prefix.Length..], t => _links.Title(t.Key) + "\n"),
                 subtitles.Select(s => s.RelativePath));
             var downloaded = await DownloadMissingAsync(library.Path, subtitles, byName, ct).ConfigureAwait(false);
             changes[library.Kind] = applied with { Added = applied.Added + downloaded.Count };
@@ -131,6 +144,13 @@ public sealed class CircleSync
         new CircleState(now, plan.Count, states).Save(_dataFolder);
         return new SyncReport(statuses, plan.Count, changes, reprobe.Distinct(StringComparer.Ordinal).ToList());
     }
+
+    /// <summary>
+    /// A drop the Sync does not trust at once: more than half of a Catalog of at least 4 titles. A server answering
+    /// briefly with a partial Catalog (a rebuilt library, access unticked by mistake) would otherwise empty the
+    /// Circle libraries for a whole Sync interval. A Revoked Member still goes at once.
+    /// </summary>
+    private static bool IsSharpDrop(int before, int after) => before >= 4 && after * 2 < before;
 
     private sealed record SubtitleTarget(string RelativePath, string StrmPath, Copy Copy, ExternalSubtitle Subtitle);
 

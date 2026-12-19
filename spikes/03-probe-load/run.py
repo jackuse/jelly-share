@@ -114,6 +114,7 @@ def main():
             call(B, "DELETE", "/Library/VirtualFolders?" + urllib.parse.urlencode({"name": "Load"}), token=tb, raw=True)
         subprocess.run(["podman", "unshare", "rm", "-rf", LOAD], check=False)
         sync_a(ta)
+        sync_a(ta)  # a Catalog that lost more than half its titles is only applied at the second Sync
 
 
 if __name__ == "__main__":

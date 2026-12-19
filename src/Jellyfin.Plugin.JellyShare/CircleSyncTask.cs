@@ -60,7 +60,7 @@ public sealed class CircleSyncTask : IScheduledTask
             new MemberClient(_http.CreateClient(), config.DeviceId),
             plugin.CircleRoot,
             plugin.DataFolderPath,
-            plugin.PlaybackBaseUrl(_server));
+            plugin.PlayUrls(_server));
 
         var members = config.Members.Select(m => new Member(m.Name, new Uri(m.BaseUrl.EndsWith('/') ? m.BaseUrl : m.BaseUrl + "/"), m.Token));
         var report = await sync.RunAsync(OwnTitles(plugin.CircleRoot), members, cancellationToken).ConfigureAwait(false);
@@ -74,6 +74,7 @@ public sealed class CircleSyncTask : IScheduledTask
 
         _log.LogInformation("Jelly Share: {Titles} Remote titles; changes {Changes}", report.RemoteTitles, string.Join(", ", report.Changes.Select(c => $"{c.Key}: {c.Value}")));
 
+        CircleCleanup.RemoveGone(_library, plugin.CircleRoot, _log);
         var created = await EnsureLibrariesAsync(sync.Libraries).ConfigureAwait(false);
         await ForceRelayAsync(sync.Libraries).ConfigureAwait(false);
         if (created || report.Changed)

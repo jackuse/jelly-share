@@ -46,7 +46,7 @@ public sealed class CircleSyncScaleTests(ITestOutputHelper output) : IDisposable
             ["lea"] = new CatalogResult.Read(Movies("lea", 3000, 6000).Concat(Episodes("lea", 100)).ToList()),
         };
         Member[] members = [new("paul", new Uri("http://paul:8096/"), "t1"), new("lea", new Uri("http://lea:8096/"), "t2")];
-        var sync = new CircleSync(new Source(answers), Path.Combine(_dir, "circle"), Path.Combine(_dir, "data"), "http://localhost:8096");
+        var sync = new CircleSync(new Source(answers), Path.Combine(_dir, "circle"), Path.Combine(_dir, "data"), new PlayLinks("http://localhost:8096", "sec"));
 
         var watch = Stopwatch.StartNew();
         var first = await sync.RunAsync([], members, CancellationToken.None);

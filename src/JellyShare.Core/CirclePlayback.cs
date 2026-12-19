@@ -81,13 +81,13 @@ public sealed class CirclePlayback
 
     private readonly ICopyStreams _streams;
     private readonly IReadOnlyDictionary<string, IReadOnlyList<Copy>> _index;
-    private readonly string _playBase;
+    private readonly PlayLinks _links;
 
-    public CirclePlayback(ICopyStreams streams, IReadOnlyDictionary<string, IReadOnlyList<Copy>> index, string playbackBaseUrl)
+    public CirclePlayback(ICopyStreams streams, IReadOnlyDictionary<string, IReadOnlyList<Copy>> index, PlayLinks links)
     {
         _streams = streams;
         _index = index;
-        _playBase = $"{playbackBaseUrl.TrimEnd('/')}/{CircleSync.PlayRoute}";
+        _links = links;
     }
 
     public async Task<PlaybackOutcome> OpenAsync(string key, IEnumerable<Member> members, string? range, CancellationToken ct)
@@ -157,7 +157,7 @@ public sealed class CirclePlayback
             var absolute = new Uri(hls.PlaylistUrl, line);
             var relative = member.BaseUrl.MakeRelativeUri(absolute).ToString();
             var fileName = Uri.EscapeDataString(absolute.Segments[^1]); // ffmpeg's HLS reader wants a known extension
-            lines[i] = $"{_playBase}/{key}/segment/{fileName}?m={Uri.EscapeDataString(member.Name)}&p={Uri.EscapeDataString(WithoutToken(relative))}";
+            lines[i] = _links.Segment(key, fileName, member.Name, WithoutToken(relative));
         }
 
         return string.Join('\n', lines);

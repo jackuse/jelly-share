@@ -35,7 +35,7 @@ public sealed class CircleStateTests : IDisposable
     private string Data => Path.Combine(_dir, "data");
 
     private Task Run(params Member[] members) =>
-        new CircleSync(new Source(_answers), Path.Combine(_dir, "circle"), Data, "http://localhost:8096", () => _now)
+        new CircleSync(new Source(_answers), Path.Combine(_dir, "circle"), Data, new PlayLinks("http://localhost:8096", "sec"), () => _now)
             .RunAsync([], members, CancellationToken.None);
 
     [Fact]

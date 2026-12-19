@@ -1,5 +1,5 @@
 """Drives A and B through the REST API and checks what the Sync produced. Exits 1 on any failed check."""
-import json, os, sys, time, urllib.parse, urllib.request, urllib.error
+import json, os, re, sys, time, urllib.parse, urllib.request, urllib.error
 
 sys.path.insert(0, sys.argv[1])
 from setup import A, B, call, login, wait, library, user, PW  # spike helpers
@@ -65,7 +65,9 @@ check(not any("Sintel" in n for n in names), "own copy (Sintel) hides the Remote
 check(sum(n.endswith(("S01E01.strm", "S01E02.strm")) for n in names) == 2, "both remote episodes written as .strm")
 bbb = [s for s in strms if "Big Buck Bunny" in s][0]
 content = open(os.path.join(data, bbb)).read().strip()
-check(content == "http://localhost:8096/JellyShare/Play/movie-tmdb-10378", f".strm holds a token-free local URL ({content})")
+check(re.fullmatch(r"http://localhost:8096/JellyShare/Play/movie-tmdb-10378\?s=[0-9a-f]{64}", content) is not None,
+      f".strm holds a local URL with this install's secret and no Circle account token ({content})")
+SECRET = content.partition("?s=")[2]
 subs = sorted(f for f in os.listdir(os.path.dirname(os.path.join(data, bbb))) if f.endswith(".srt"))
 check(subs == ["Big Buck Bunny (2008) [tmdbid-10378].eng.srt", "Big Buck Bunny (2008) [tmdbid-10378].fra.forced.srt"],
       f"external subtitles copied next to the .strm ({subs})")
@@ -117,6 +119,15 @@ def run_sync():
             return t
         time.sleep(1)
 
+def listed_circle_items(types="Movie,Episode,Season,Series"):
+    """What A's library shows from the Circle folder, once the scans the Sync asked for are done."""
+    for _ in range(90):
+        if all(t["State"] == "Idle" for t in call(A, "GET", "/ScheduledTasks", token=ta)):
+            break
+        time.sleep(1)
+    items = call(A, "GET", f"/Items?recursive=true&includeItemTypes={types}&fields=Path", token=ta)["Items"]
+    return sorted(i["Name"] for i in items if "/circle/" in (i.get("Path") or ""))
+
 def strm_list():
     return sorted(os.path.relpath(os.path.join(d, f), data) for d, _, fs in os.walk(data) for f in fs if f.endswith(".strm"))
 
@@ -124,6 +135,8 @@ set_disabled(True)
 try:
     run_sync()
     check(strm_list() == [], f"disabled Circle account => Member Revoked, titles dropped ({len(strm_list())} left)")
+    left = listed_circle_items()
+    check(left == [], f"... and A's library no longer lists them, series and seasons included ({left})")
 finally:
     set_disabled(False)
 # Jellyfin revokes a user's tokens when it is disabled: the old token stays dead after re-enabling.
@@ -173,6 +186,34 @@ try:
     check(False, "Play URL refuses non-loopback callers")
 except urllib.error.HTTPError as e:
     check(e.code == 403, f"Play URL refuses non-loopback callers ({e.code})")
+
+def play_status(url):
+    """HTTP status of a Play URL fetched from inside A (loopback)."""
+    return subprocess.run(["podman", "exec", "jelly-a", "sh", "-c", f"curl -s -m 30 -r 0-3 -o /dev/null -w '%{{http_code}}' '{url}'"],
+                          capture_output=True, text=True).stdout
+check(play_status("http://localhost:8096/JellyShare/Play/movie-tmdb-10378") == "403", "Play URL refuses a loopback caller without the secret")
+
+# A reverse proxy on the same host (nginx, Caddy, `tailscale serve`) makes outside clients arrive from loopback.
+subprocess.run(["podman", "rm", "-f", "jshare-proxy"], capture_output=True)
+subprocess.run(["podman", "run", "-d", "--name", "jshare-proxy", "--network", "container:jelly-a", "docker.io/library/caddy:2-alpine",
+                "caddy", "reverse-proxy", "--from", ":8099", "--to", "localhost:8096"], check=True, capture_output=True)
+try:
+    def proxied(path):
+        try:
+            with urllib.request.urlopen(urllib.request.Request("http://localhost:18099" + path, headers={"Range": "bytes=0-3"}), timeout=30) as r:
+                return r.status
+        except urllib.error.HTTPError as e:
+            return e.code
+    for _ in range(20):  # wait for the proxy
+        try:
+            urllib.request.urlopen("http://localhost:18099/System/Info/Public", timeout=3)
+            break
+        except Exception:
+            time.sleep(1)
+    check(proxied("/JellyShare/Play/movie-tmdb-10378") == 403, "through a same-host reverse proxy, the Play URL without the secret is refused")
+    check(proxied("/JellyShare/Play/movie-tmdb-10378?s=" + "0" * 64) == 403, "through a same-host reverse proxy, a wrong secret is refused")
+finally:
+    subprocess.run(["podman", "rm", "-f", "jshare-proxy"], capture_output=True)
 
 cuid = [u for u in call(B, "GET", "/Users", token=tb) if u["Name"] == "circle-a"][0]["Id"]
 def set_cap(bps):
@@ -224,7 +265,7 @@ try:
         seg = urllib.request.urlopen(urllib.parse.urljoin(variant, segs[-1]), timeout=120).read()
         check(len(seg) > 1000, f"over the cap, seeking to the last segment works ({len(seg)} bytes)")
     out = subprocess.run(["podman", "exec", "jelly-a", "sh", "-c",
-                          "curl -s -m 60 http://localhost:8096/JellyShare/Play/movie-tmdb-10378 | head -c 200"], capture_output=True, text=True).stdout
+                          f"curl -s -m 60 'http://localhost:8096/JellyShare/Play/movie-tmdb-10378?s={SECRET}' | head -c 200"], capture_output=True, text=True).stdout
     check(out.startswith("#EXTM3U") and "ApiKey" not in out and "/JellyShare/Play/movie-tmdb-10378/segment/" in out,
           "over the cap, the Play URL serves B's playlist rewritten to token-free local segment URLs")
 finally:
@@ -286,7 +327,7 @@ from setup import C
 def loopback(key, port=8096):
     """Fetches the first bytes of a Play URL from inside A, as A's own media pipeline does."""
     out = subprocess.run(["podman", "exec", "jelly-a", "sh", "-c",
-                          f"curl -s -m 60 -r 0-3 -o /tmp/js.bin -w '%{{http_code}}' http://localhost:{port}/JellyShare/Play/{key}; echo; od -An -tx1 -N4 /tmp/js.bin"],
+                          f"curl -s -m 60 -r 0-3 -o /tmp/js.bin -w '%{{http_code}}' 'http://localhost:{port}/JellyShare/Play/{key}?s={SECRET}'; echo; od -An -tx1 -N4 /tmp/js.bin"],
                          capture_output=True, text=True).stdout.split("\n")
     return int(out[0] or 0), "".join(out[1].split()) if len(out) > 1 else ""
 def index():
@@ -351,6 +392,24 @@ names = [os.path.basename(x) for x in strm_list()]
 check("Cosmos Laundromat (2015) [tmdbid-358332].strm" not in names and member("carol") is None,
       "removing carol drops her titles at the next Sync")
 check([c["Member"] for c in index()["movie-tmdb-10378"]] == ["bob"], "Big Buck Bunny is left with bob's Copy only")
+left = listed_circle_items("Movie")
+check("Cosmos Laundromat" not in left and "Big Buck Bunny" in left, f"A's library no longer lists carol's own title ({left})")
+
+# ---- An owner's Catalog that suddenly loses more than half its titles -------------------------
+folders_b = {f["Name"]: f["ItemId"] for f in call(B, "GET", "/Library/VirtualFolders", token=tb)}
+before_drop = strm_list()
+user(B, tb, "circle-a", [folders_b["Shows"]])  # B unticks Movies for the Circle account: only the 2 episodes are left
+try:
+    run_sync()
+    held = member("bob")
+    check(strm_list() == before_drop and re.search(r"dropped from \d+ to 2 titles", held.get("Reason") or "") is not None,
+          f"a sharp drop is held for one Sync, with the reason shown ({held.get('Reason')})")
+    run_sync()
+    check(len(strm_list()) < len(before_drop) and not member("bob").get("Reason"), "the next Sync that sees the same drop applies it")
+finally:
+    user(B, tb, "circle-a", [folders_b["Movies"], folders_b["Shows"]])
+run_sync()
+check(strm_list() == before_drop, "titles come back once the owner restores access")
 
 # ---- A playback address set by hand -----------------------------------------------------------
 bbb_strm = os.path.join(data, [x for x in strm_list() if "Big Buck Bunny" in x][0])

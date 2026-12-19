@@ -21,6 +21,12 @@ public class Plugin : BasePlugin<PluginConfiguration>, IHasWebPages
             SaveConfiguration();
         }
 
+        if (string.IsNullOrEmpty(Configuration.PlaySecret))
+        {
+            Configuration.PlaySecret = PlayLinks.NewSecret();
+            SaveConfiguration();
+        }
+
         // 0.1.0 stored the old hard-coded default; nobody could set it by hand, so it means "automatic".
         if (Configuration.PlaybackBaseUrl == "http://localhost:8096")
         {
@@ -46,6 +52,9 @@ public class Plugin : BasePlugin<PluginConfiguration>, IHasWebPages
         var network = server.GetNetworkConfiguration();
         return PlaybackAddress.Resolve(Configuration.PlaybackBaseUrl, network.InternalHttpPort, network.BaseUrl);
     }
+
+    /// <summary>Builds and checks the Play URLs of this install.</summary>
+    public PlayLinks PlayUrls(IConfigurationManager server) => new(PlaybackBaseUrl(server), Configuration.PlaySecret);
 
     public IEnumerable<PluginPageInfo> GetPages() =>
     [

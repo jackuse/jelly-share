@@ -36,6 +36,9 @@ Outcome of the 2026-12-16 grilling session. Vocabulary: [GLOSSARY.md](../GLOSSAR
 - Jellyfin only notices a `.strm`'s runtime and subtitle tracks when it probes it: the plugin asks for that probe after each library scan (titles never probed) and at the Sync (cap change, new subtitles).
 - The owner is told the Home server handles every subtitle, so it never burns one in (which would force a transcode).
 - With no Circle bitrate cap, the owner is told there is no bitrate limit either. Left out, Jellyfin's device profile defaults to 8 Mbit/s, and the owner would transcode most 1080p files, and start a transcode for every probe.
+- A Catalog that loses more than half of at least 4 titles is held for one Sync, and applied when the next Sync sees the same drop. A Revoked Member still goes at once.
+- After each Sync and each library scan, the plugin deletes the Circle items whose `.strm` is gone. Jellyfin does not when a library ends up empty (it treats it as an unmounted disk). A title that comes back gets the same item id, so watched state and favourites are kept.
+- The Play URLs carry a per-install secret on top of the loopback check: a reverse proxy or `tailscale serve` on the same host makes outside clients arrive from loopback.
 - Watch progress stays on the viewer's server, under the viewer's own user. It is not carried over if the viewer later gets their own Copy.
 
 ## Membership

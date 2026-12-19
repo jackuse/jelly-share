@@ -28,4 +28,7 @@ public class PluginConfiguration : BasePluginConfiguration
     public string PlaybackBaseUrl { get; set; } = string.Empty;
 
     public string DeviceId { get; set; } = string.Empty;
+
+    /// <summary>Secret carried by every Play URL (PlayLinks); generated on first load.</summary>
+    public string PlaySecret { get; set; } = string.Empty;
 }

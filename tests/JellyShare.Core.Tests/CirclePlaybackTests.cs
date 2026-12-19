@@ -27,6 +27,8 @@ public class CirclePlaybackTests
         }
     }
 
+    private static readonly PlayLinks Links = new("http://localhost:8096/", "sec");
+
     private static readonly Member Paul = new("paul", new Uri("http://paul:8096/"), "tp");
     private static readonly Member Lea = new("lea", new Uri("http://lea:8096/"), "tl");
 
@@ -39,10 +41,10 @@ public class CirclePlaybackTests
         new CopyOpen.Opened(new RemoteStream(200, new Dictionary<string, string> { ["Content-Type"] = "video/x-matroska" }, new MemoryStream(System.Text.Encoding.UTF8.GetBytes(body))));
 
     private static Task<PlaybackOutcome> Play(FakeStreams streams, string key, string? range = null, params Member[] members) =>
-        new CirclePlayback(streams, Index, "http://localhost:8096/").OpenAsync(key, members.Length == 0 ? [Paul, Lea] : members, range, CancellationToken.None);
+        new CirclePlayback(streams, Index, Links).OpenAsync(key, members.Length == 0 ? [Paul, Lea] : members, range, CancellationToken.None);
 
     private static Task<PlaybackOutcome> Segment(FakeStreams streams, string key, string member, string path) =>
-        new CirclePlayback(streams, Index, "http://localhost:8096/").OpenSegmentAsync(key, member, path, [Paul, Lea], "bytes=0-", CancellationToken.None);
+        new CirclePlayback(streams, Index, Links).OpenSegmentAsync(key, member, path, [Paul, Lea], "bytes=0-", CancellationToken.None);
 
     private const string LeaPlaylist =
         "#EXTM3U\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXTINF:3.0,\nhls1/main/0.ts?DeviceId=d&ApiKey=tl&runtimeTicks=0\n#EXTINF:3.0,\nhls1/main/1.ts?DeviceId=d&ApiKey=tl&runtimeTicks=30000000\n#EXT-X-ENDLIST\n";
@@ -61,7 +63,7 @@ public class CirclePlaybackTests
         Assert.Equal(2, segments.Count);
         Assert.Equal(
             // Keeps the segment's file name: ffmpeg's HLS reader only accepts segments with a known extension.
-            "http://localhost:8096/JellyShare/Play/movie-tmdb-1/segment/0.ts?m=lea&p=" + Uri.EscapeDataString("videos/l1/hls1/main/0.ts?DeviceId=d&runtimeTicks=0"),
+            "http://localhost:8096/JellyShare/Play/movie-tmdb-1/segment/0.ts?m=lea&p=" + Uri.EscapeDataString("videos/l1/hls1/main/0.ts?DeviceId=d&runtimeTicks=0") + "&s=sec",
             segments[0]);
         Assert.DoesNotContain("ApiKey", body, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("#EXT-X-ENDLIST", body, StringComparison.Ordinal);
@@ -98,7 +100,7 @@ public class CirclePlaybackTests
         var index = new Dictionary<string, IReadOnlyList<Copy>> { ["movie-tmdb-2"] = [new Copy("lea", "8458debd00f1049e1ccf234abf3f823b")] };
         var streams = new FakeStreams();
 
-        var outcome = await new CirclePlayback(streams, index, "http://localhost:8096")
+        var outcome = await new CirclePlayback(streams, index, Links)
             .OpenSegmentAsync("movie-tmdb-2", "lea", "videos/8458debd-00f1-049e-1ccf-234abf3f823b/hls1/main/0.ts", [Lea], null, CancellationToken.None);
 
         Assert.IsType<PlaybackOutcome.Playing>(outcome);
