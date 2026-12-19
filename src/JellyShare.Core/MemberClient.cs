@@ -79,7 +79,11 @@ public sealed class MemberClient : ICatalogSource, ICopyStreams
             using var infoRes = await _http.SendAsync(infoReq, ct).ConfigureAwait(false);
             infoRes.EnsureSuccessStatusCode();
             var info = await infoRes.Content.ReadFromJsonAsync<PlaybackInfoDto>(ct).ConfigureAwait(false);
-            var source = info?.MediaSources.FirstOrDefault() ?? throw new InvalidOperationException("No media source");
+            // Several versions of one title (4K and 1080p files): Jellyfin lists the best first. Take the first the owner
+            // sends as is, so a version under the cap plays raw instead of transcoding a bigger one.
+            var source = info?.MediaSources.FirstOrDefault(s => s.SupportsDirectStream || s.SupportsDirectPlay)
+                         ?? info?.MediaSources.FirstOrDefault()
+                         ?? throw new InvalidOperationException("No media source");
 
             if (source.SupportsDirectStream || source.SupportsDirectPlay)
             {

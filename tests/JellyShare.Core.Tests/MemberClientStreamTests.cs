@@ -9,7 +9,7 @@ namespace JellyShare.Core.Tests;
 /// <summary>How MemberClient opens a Copy's stream on the owner's Home server, honouring the Circle bitrate cap.</summary>
 public class MemberClientStreamTests
 {
-    private sealed class Owner(long cap, bool directOk, HttpStatusCode infoStatus = HttpStatusCode.OK, HttpStatusCode streamStatus = HttpStatusCode.PartialContent)
+    private sealed class Owner(long cap, bool directOk, HttpStatusCode infoStatus = HttpStatusCode.OK, HttpStatusCode streamStatus = HttpStatusCode.PartialContent, string? sources = null)
         : HttpMessageHandler
     {
         public List<HttpRequestMessage> Requests { get; } = [];
@@ -30,7 +30,9 @@ public class MemberClientStreamTests
             {
                 return infoStatus != HttpStatusCode.OK
                     ? new HttpResponseMessage(infoStatus)
-                    : Json(directOk
+                    : Json(sources is not null
+                        ? "{\"MediaSources\":" + sources + ",\"PlaySessionId\":\"ps\"}"
+                        : directOk
                         ? """{"MediaSources":[{"Id":"ms1","SupportsDirectStream":true,"SupportsDirectPlay":true}],"PlaySessionId":"ps"}"""
                         : """{"MediaSources":[{"Id":"ms1","SupportsDirectStream":false,"SupportsDirectPlay":false,"TranscodingUrl":"/videos/i1/master.m3u8?MediaSourceId=ms1&VideoBitrate=900000"}],"PlaySessionId":"ps"}""");
             }
@@ -59,6 +61,21 @@ public class MemberClientStreamTests
 
     private static Task<CopyOpen> Open(Owner owner, string? range = "bytes=0-") =>
         new MemberClient(new HttpClient(owner), "dev").OpenAsync(Paul, "i1", range, CancellationToken.None);
+
+    [Fact]
+    public async Task Of_several_versions_the_first_that_fits_under_the_cap_is_streamed_raw()
+    {
+        // Jellyfin lists the best version first; over the cap it would be transcoded while a smaller one plays as is.
+        var owner = new Owner(cap: 2_000_000, directOk: false, sources: """
+            [{"Id":"ms4k","SupportsDirectStream":false,"SupportsDirectPlay":false,"TranscodingUrl":"/videos/i1/master.m3u8?MediaSourceId=ms4k"},
+             {"Id":"ms360","SupportsDirectStream":true,"SupportsDirectPlay":true}]
+            """);
+
+        var opened = Assert.IsType<CopyOpen.Opened>(await Open(owner));
+
+        await using var stream = opened.Stream;
+        Assert.Contains("mediaSourceId=ms360", owner.Requests[^1].RequestUri!.Query, StringComparison.Ordinal);
+    }
 
     [Fact]
     public async Task Under_the_cap_the_raw_file_is_streamed_with_the_range()

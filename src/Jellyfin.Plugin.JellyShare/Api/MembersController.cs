@@ -92,6 +92,43 @@ public class MembersController : ControllerBase
         return Ok(View(Config.Members[^1], null));
     }
 
+    public sealed record NewAddress([Required] string BaseUrl);
+
+    /// <summary>
+    /// Moves a Member to a new address (a new Tailscale name, a new domain) without their password: the token belongs to
+    /// their Home server, not to its address, so it is kept once their Catalog reads at the new address. Their titles
+    /// and play links stay as they are.
+    /// </summary>
+    [HttpPost("{name}/Address")]
+    public async Task<ActionResult<MemberView>> MoveAddress(string name, [FromBody] NewAddress address, CancellationToken ct)
+    {
+        var m = Config.Members.FirstOrDefault(x => string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase));
+        if (m is null)
+        {
+            return NotFound();
+        }
+
+        var baseUrl = address.BaseUrl.Trim();
+        baseUrl = baseUrl.EndsWith('/') ? baseUrl : baseUrl + "/";
+        if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
+        {
+            return BadRequest("The address must start with http:// or https://");
+        }
+
+        var result = await new MemberClient(_http.CreateClient(), Config.DeviceId).ReadAsync(new Member(m.Name, uri, m.Token), ct).ConfigureAwait(false);
+        switch (result)
+        {
+            case CatalogResult.Offline offline:
+                return BadRequest($"No Jellyfin answered at {baseUrl}: {offline.Reason}");
+            case CatalogResult.Revoked:
+                return BadRequest($"The server at {baseUrl} does not accept your Circle account: log in again with its password");
+        }
+
+        m.BaseUrl = baseUrl;
+        Plugin.Instance!.SaveConfiguration();
+        return Ok(View(m, CircleState.Load(Plugin.Instance.DataFolderPath).Members.GetValueOrDefault(m.Name)));
+    }
+
     /// <summary>Removes a Member; their titles disappear at the next Sync.</summary>
     [HttpDelete("{name}")]
     public ActionResult Remove(string name)

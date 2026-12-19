@@ -12,13 +12,15 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BASE_URL="${1:?usage: release.sh BASE_URL [CHANGELOG]}"
 CHANGELOG="${2:-}"
-OUT="$ROOT/build/release"
+OUT="${RELEASE_DIR:-$ROOT/build/release}" # RELEASE_DIR: the integration test writes elsewhere
 CSPROJ="$ROOT/src/Jellyfin.Plugin.JellyShare/Jellyfin.Plugin.JellyShare.csproj"
-VERSION="$(sed -n 's:.*<AssemblyVersion>\(.*\)</AssemblyVersion>.*:\1:p' "$CSPROJ")"
+# VERSION=x.y.z.w in the environment overrides <AssemblyVersion> (the upgrade test builds two versions).
+VERSION="${VERSION:-$(sed -n 's:.*<AssemblyVersion>\(.*\)</AssemblyVersion>.*:\1:p' "$CSPROJ")}"
 TARGET_ABI="12.4.0.0" # the Jellyfin version the plugin is built against (Jellyfin.Controller 12.4.0)
 
 rm -rf "$ROOT/build/release-bin" && mkdir -p "$OUT"
-"$ROOT/scripts/dotnet.sh" build src/Jellyfin.Plugin.JellyShare -c Release -o /repo/build/release-bin 2>&1 \
+"$ROOT/scripts/dotnet.sh" build src/Jellyfin.Plugin.JellyShare -c Release -o /repo/build/release-bin \
+  -p:AssemblyVersion="$VERSION" -p:FileVersion="$VERSION" 2>&1 \
   | grep -E "error|Build succeeded" | sort -u
 [ -f "$ROOT/build/release-bin/Jellyfin.Plugin.JellyShare.dll" ] || { echo "build failed" >&2; exit 1; }
 

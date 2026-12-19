@@ -20,12 +20,12 @@ Outcome of the 2026-12-16 grilling session. Vocabulary: [GLOSSARY.md](../GLOSSAR
 ## Access and network
 
 - Each Member gives every other Member a restricted **Circle account** on their own Home server ([ADR 0003](adr/0003-circle-account-instead-of-protocol.md)).
-  - Jellyfin's own user rules enforce library visibility, the **Circle bitrate cap** and the number of streams.
+  - Jellyfin's own user rules enforce library visibility and the **Circle bitrate cap**.
   - Never use an admin API key.
 - Streams are **relayed by the viewer's Home server** ([ADR 0002](adr/0002-stream-relayed-by-home-server.md)).
 - **Tailscale runs on the Home servers only**, using node sharing; Headscale is the fallback. TVs and phones need no VPN.
 - Above the cap, the owner's server transcodes to H.264/AAC. Below it, the raw file is relayed. A second transcode on the viewer's server is accepted.
-- The default is 2 simultaneous streams per Circle account; each owner can change it.
+- Nothing limits the number of simultaneous streams. A viewer's Home server holds one session per Member and relays every stream under it, so the owner's *Maximum active sessions* does not apply (measured on 12.4: with a limit of 1, two streams play at once and logging in again works).
 
 ## Sync
 
@@ -39,11 +39,14 @@ Outcome of the 2026-12-16 grilling session. Vocabulary: [GLOSSARY.md](../GLOSSAR
 - A Catalog that loses more than half of at least 4 titles is held for one Sync, and applied when the next Sync sees the same drop. A Revoked Member still goes at once.
 - After each Sync and each library scan, the plugin deletes the Circle items whose `.strm` is gone. Jellyfin does not when a library ends up empty (it treats it as an unmounted disk). A title that comes back gets the same item id, so watched state and favourites are kept.
 - The Play URLs carry a per-install secret on top of the loopback check: a reverse proxy or `tailscale serve` on the same host makes outside clients arrive from loopback.
+- When the owner renames a title or a series, its `.strm` moves and Jellyfin makes a new item. Jellyfin 12.4 keeps a removed item's user data under its provider keys and gives it to a new item with the same keys. So watched state, favourite and resume position are kept: measured 6 times out of 6 for a renamed movie (`sync.sh` checks it), once for a renamed series. One exception: a path the viewer's server saw before brings back the user data it had then. A re-identified title (another TMDB id) starts unwatched.
+- Several versions of one title on one owner (4K and 1080p files) are one item with several media sources there. The plugin plays the first one the owner can send as is, so under a cap a smaller version is relayed raw rather than the best one transcoded.
 - Watch progress stays on the viewer's server, under the viewer's own user. It is not carried over if the viewer later gets their own Copy.
 
 ## Membership
 
 - Members are added manually: each creates the other's Circle account and shares their server on Tailscale. In the plugin page you then enter the Member's Tailscale address and Circle account credentials. The plugin keeps a token, not the password.
+- When a Member's Home server moves (a new Tailscale name), **Change the address** keeps the token: it is checked against the new address first, and refused if no Jellyfin answers there or if that Jellyfin does not know the token.
 - To remove a Member, delete them in the plugin (their titles disappear at the next Sync), disable their Circle account, and revoke the Tailscale share.
 
 ## Distribution
@@ -58,4 +61,4 @@ Outcome of the 2026-12-16 grilling session. Vocabulary: [GLOSSARY.md](../GLOSSAR
 4. ~~External subtitles~~: done.
 5. ~~Config page~~: done. Member cards with status and detail, Add / Check now / Log in again / Remove, Sync now, and an automatic playback address that follows the server's HTTP port and base URL (editable).
 
-Left: hosting the release (`scripts/release.sh` builds the zip and the repository manifest; install from it is tested), a check on Android TV and mobile clients, and two real machines over Tailscale (including the probe traffic: about one second of each file, read once per Remote title; [spikes/03-probe-load.md](spikes/03-probe-load.md)). The Sync itself handles 12,000 Remote titles in about 5 s.
+Left: hosting the release (`scripts/release.sh` builds the zip and the repository manifest; install from it and the update from 0.1.0 to 0.2.0 through Jellyfin's *Update Plugins* task are tested), a check on Android TV and mobile clients, and two real machines over Tailscale (including the probe traffic: about one second of each file, read once per Remote title; [spikes/03-probe-load.md](spikes/03-probe-load.md)). The Sync itself handles 12,000 Remote titles in about 5 s.

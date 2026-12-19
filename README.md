@@ -100,7 +100,7 @@ What it covers: the Sync and deduplication, subtitles, revoked and re-added acco
 ./tests/integration/release.sh
 ```
 
-`release.sh` builds the release, serves `build/release/` from a `jshare-repo` container on the test network, adds that repository to B, installs Jelly Share from the catalog, checks it is Active after a restart, then uninstalls it. About 1 minute.
+`release.sh` builds versions 0.1.0.0 and 0.2.0.0 into `build/release-test/` (never the real `build/release/`), serves it from a `jshare-repo` container on the test network, and adds that repository to B. It installs 0.1.0.0 from the catalog, sets up a Member and a playback address, then lets Jellyfin's *Update Plugins* task move it to 0.2.0.0. It checks that nothing was lost, then uninstalls. About 2 minutes.
 
 `spikes/03-probe-load/run.py` measures how long A takes to probe N new Remote titles and what B sends for it ([docs/spikes/03-probe-load.md](docs/spikes/03-probe-load.md)).
 

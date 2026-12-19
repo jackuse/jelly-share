@@ -48,7 +48,7 @@ For every other Member, create a restricted user on your server in **Dashboard â
 - **Name**: for example `circle-paul`. Not an administrator.
 - **Library access**: every library you share. Leave out the ones you want to keep private (your **Excluded libraries**).
 - **Internet streaming bitrate limit**: this is the **Circle bitrate cap**. Above it, your server transcodes before sending; below it, the raw file is sent.
-- **Maximum active sessions**: 2 is the suggested default.
+- **Maximum active sessions**: this does not limit how many titles the friend plays at once. Their server uses one session for all its streams. The bitrate cap is what limits your upload.
 - Turn off deleting, downloading and anything else this friend does not need.
 
 Then share your server with that friend on Tailscale (node sharing). Send them its Tailscale address, for example `http://yourserver.tailnet.ts.net:8096`, and the Circle account's user name and password.
@@ -57,7 +57,7 @@ Never give a friend an admin account or an API key.
 
 > **One Circle account per friend, on every server.** If you share with Paul and Marie, your server has `circle-paul` and `circle-marie`, and theirs each have their own account for you. Never give the same account to two friends, and never enter the same account twice in the plugin:
 >
-> - the session limit and the bitrate cap apply per account, so two friends on one account share them;
+> - the bitrate cap applies per account, so two friends on one account share it;
 > - to remove one friend you disable their account; with a shared account you would cut off both;
 > - when one Jellyfin logs in twice with the same account, the second login revokes the first token, so the first Member turns red (**Revoked**) on the next Sync.
 
@@ -77,7 +77,7 @@ The plugin exchanges the password for a token and does not store the password.
 
 ![Add a Member form](images/page-add.png)
 
-Click a card to see the Member's details: status and reason, titles shared, bitrate cap, when it was last reachable. **Check now** asks their server right away. **Log in again** takes a new password if they re-enabled or recreated your Circle account. **Remove from the Circle** removes them.
+Click a card to see the Member's details: status and reason, titles shared, bitrate cap, when it was last reachable. **Check now** asks their server right away. **Change the address** takes their new address if their server moved (a new Tailscale name), without the password. **Log in again** takes a new password if they re-enabled or recreated your Circle account. **Remove from the Circle** removes them.
 
 ![Detail of an offline Member, after Check now](images/page-detail.png)
 
@@ -110,7 +110,9 @@ A Remote title plays like any other. The detail page shows its runtime, its code
 
 If the owner's server is offline, the title stays listed. Playback then uses another Member's Copy, or shows an error.
 
-If a friend's server suddenly shares less than half the titles it shared before (a library being rebuilt, access unticked by mistake), the plugin keeps the previous list for one Sync and says why on the Member's card. The drop is applied at the next Sync if it is still there. When titles come back, they keep their watched state and favourites.
+If a friend's server suddenly shares less than half the titles it shared before (a library being rebuilt, access unticked by mistake), the plugin keeps the previous list for one Sync and says why on the Member's card. The drop is applied at the next Sync if it is still there. When titles come back, they keep their watched state and favourites. The same goes when a friend renames a title or a series; if they re-identify it as another film (another TMDB id), it starts unwatched.
+
+When a friend has several versions of a title (4K and 1080p), the plugin plays the first one their server can send without transcoding under the bitrate cap they set for you.
 
 ## Removing a Member
 

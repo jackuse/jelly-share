@@ -339,6 +339,14 @@ def member(name):
 code, head = loopback("movie-tmdb-9761")
 check(code in (200, 206) and head == "1a45dfa3",
       f"with no cap, a 12 Mbit/s file is relayed raw, not transcoded by the owner ({code}, first bytes {head})")
+# Several versions of one title: under a 5 Mbit/s cap the 12 Mbit/s version would be transcoded, the 360p one plays as is.
+set_cap(5_000_000)
+try:
+    code, head = loopback("movie-tmdb-9761")
+    check(code in (200, 206) and head == "1a45dfa3",
+          f"of two versions, the one under the cap is relayed raw instead of transcoding the other ({code}, first bytes {head})")
+finally:
+    set_cap(0)
 
 def answers(base):
     try:
@@ -411,6 +419,40 @@ finally:
 run_sync()
 check(strm_list() == before_drop, "titles come back once the owner restores access")
 
+# ---- The owner limits the Circle account to one session ------------------------------------------
+# A relays every stream under its one token, and re-logging from the same device replaces the session.
+lim = call(B, "GET", f"/Users/{cuid}", token=tb)["Policy"]
+lim["MaxActiveSessions"] = 1
+call(B, "POST", f"/Users/{cuid}/Policy", lim, token=tb)
+try:
+    status, _, _ = call(A, "POST", "/JellyShare/Members", {"Name": "bob", "BaseUrl": "http://jelly-b:8096", "UserName": "circle-a", "Password": PW}, token=ta, raw=True)
+    two = subprocess.run(["podman", "exec", "jelly-a", "sh", "-c",
+                          "for i in 1 2; do curl -s -m 4 --limit-rate 1M -o /dev/null -w '%{http_code} %{size_download}\\n' "
+                          f"'http://localhost:8096/JellyShare/Play/movie-tmdb-9761?s={SECRET}' & done; wait"], capture_output=True, text=True).stdout.split()
+    check(status == 200 and two[0::2] == ["200", "200"] and all(int(n) > 1_000_000 for n in two[1::2]),
+          f"with Maximum active sessions = 1, logging in again works and two viewers stream at once ({status}, {two})")
+finally:
+    lim["MaxActiveSessions"] = 0
+    call(B, "POST", f"/Users/{cuid}/Policy", lim, token=tb)
+
+# ---- The owner's Home server moves to a new address -----------------------------------------------
+b_ip = subprocess.run(["podman", "inspect", "jelly-b", "--format", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}"],
+                      capture_output=True, text=True).stdout.strip()
+def move_bob(url):
+    return call(A, "POST", "/JellyShare/Members/bob/Address", {"BaseUrl": url}, token=ta, raw=True)
+try:
+    status, _, _ = move_bob(f"http://{b_ip}:8096")
+    run_sync()
+    code, head = loopback("movie-tmdb-9761")
+    check(status == 200 and member("bob")["BaseUrl"] == f"http://{b_ip}:8096/" and strm_list() == before_drop and code in (200, 206),
+          f"a new address is taken without the password, titles stay and play ({status}, {member('bob')['BaseUrl']}, {code})")
+    status, _, body = move_bob("http://jelly-b:9999")
+    check(status == 400 and member("bob")["BaseUrl"] == f"http://{b_ip}:8096/", f"an address where nothing answers is refused ({status}, {body[:80]!r})")
+    status, _, body = move_bob("http://jelly-c:8096")
+    check(status == 400 and b"log in again" in body, f"another Jellyfin, which does not know the token, is refused ({status}, {body[:80]!r})")
+finally:
+    move_bob("http://jelly-b:8096")
+
 # ---- A playback address set by hand -----------------------------------------------------------
 bbb_strm = os.path.join(data, [x for x in strm_list() if "Big Buck Bunny" in x][0])
 call(A, "POST", "/JellyShare/Settings", {"PlaybackBaseUrl": "http://127.0.0.1:8096/"}, token=ta)
@@ -446,6 +488,46 @@ finally:
     wait(A)
 run_sync()
 check(open(bbb_strm).read().startswith("http://localhost:8096/JellyShare/Play/"), "back on 8096 the .strm files follow")
+
+# ---- The owner renames a title: the viewer keeps its watch state -------------------------------
+# The new name moves the .strm to a new path, so A makes a new item. Jellyfin 12.4 carries the user data over through
+# the title's provider id; this guards that behaviour across Jellyfin upgrades.
+vtok, _ = login(A, "viewer")
+def elephants():
+    items = call(A, "GET", f"/Items?userId={vid}&recursive=true&includeItemTypes=Movie&fields=Path", token=vtok)["Items"]
+    return [i for i in items if "/circle/" in (i.get("Path") or "") and "tmdbid-9761" in i["Path"]]
+def name_on_b(name, lock):
+    bid = [u for u in call(B, "GET", "/Users", token=tb) if u["Name"] == "admin"][0]["Id"]
+    it = [i for i in call(B, "GET", f"/Items?userId={bid}&recursive=true&includeItemTypes=Movie&fields=ProviderIds", token=tb)["Items"]
+          if i.get("ProviderIds", {}).get("Tmdb") == "9761"][0]
+    full = call(B, "GET", f"/Users/{bid}/Items/{it['Id']}", token=tb)
+    full.update(Name=name, LockData=lock)
+    call(B, "POST", f"/Items/{it['Id']}", full, token=tb, raw=True)
+def settled(pred):
+    for _ in range(90):
+        found = elephants()
+        if pred(found):
+            return found
+        time.sleep(1)
+    return found
+ed = elephants()[0]
+call(A, "POST", f"/UserItems/{ed['Id']}/UserData?userId={vid}", {"PlaybackPositionTicks": 1_234_000_000, "IsFavorite": True}, token=vtok)
+# A name A never saw: a path A saw before can bring back the user data it had then (see docs/design.md).
+new_name = f"Elephants Dream Renamed {int(time.time())}"
+name_on_b(new_name, True)
+try:
+    run_sync()
+    moved = settled(lambda f: len(f) == 1 and new_name in f[0]["Path"])
+    ud = moved[0]["UserData"] if len(moved) == 1 else {}
+    check(len(moved) == 1 and moved[0]["Id"] != ed["Id"] and new_name in moved[0]["Path"]
+          and ud.get("IsFavorite") and ud.get("PlaybackPositionTicks") == 1_234_000_000,
+          f"a title the owner renames keeps the viewer's favourite and resume position ({[(m['Path'][-60:], m['UserData'].get('IsFavorite'), m['UserData'].get('PlaybackPositionTicks')) for m in moved]})")
+finally:
+    name_on_b("Elephants Dream", False)
+run_sync()
+back = settled(lambda f: len(f) == 1 and "Renamed" not in f[0]["Path"])
+check(len(back) == 1 and "Renamed" not in back[0]["Path"] and back[0]["UserData"].get("IsFavorite"),
+      f"renamed back, it still has the watch state ({[(b['Path'][-50:], b['UserData'].get('IsFavorite')) for b in back]})")
 
 # ---- Jellyfin restarted in the middle of a Sync -------------------------------------------------
 expected = strm_list()

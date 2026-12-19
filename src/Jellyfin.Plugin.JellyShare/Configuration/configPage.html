@@ -85,6 +85,13 @@
                 </div>
                 <div class="js-check"></div>
 
+                <h3 style="margin-top: 2em;">Change the address</h3>
+                <p class="fieldDescription">If the Member's Home server moved (a new Tailscale name, a new domain), enter its new address. No password is needed: their titles and your watch state stay as they are.</p>
+                <form class="js-move">
+                    <div class="inputContainer"><input is="emby-input" type="url" class="js-m-url" label="Home server address" required /></div>
+                    <button is="emby-button" type="submit" class="raised button-submit block"><span>Save the address</span></button>
+                </form>
+
                 <h3 style="margin-top: 2em;">Update the Circle account</h3>
                 <p class="fieldDescription">If the Member re-enabled or recreated your Circle account, enter its password again. The token is replaced; the password is not stored.</p>
                 <form class="js-relogin">
@@ -246,6 +253,7 @@
                 q('.js-d-seen').textContent = ago(m.LastReachable);
                 q('.js-d-url').textContent = m.BaseUrl;
                 q('.js-d-user').textContent = m.UserName;
+                q('.js-m-url').value = m.BaseUrl;
                 q('.js-r-user').value = m.UserName;
                 q('.js-r-pw').value = '';
             }
@@ -285,6 +293,17 @@
                     .then(() => load())
                     .then(() => alertMsg('Logged in again. Press Sync now to bring their titles back.'),
                           () => alertMsg('Could not log in with this account.'));
+            });
+
+            q('.js-move').addEventListener('submit', e => {
+                e.preventDefault();
+                loading(true);
+                api('POST', 'JellyShare/Members/' + encodeURIComponent(current) + '/Address', { BaseUrl: q('.js-m-url').value.trim() })
+                    .finally(() => loading(false))
+                    .then(() => load())
+                    .then(() => alertMsg('Address saved. Their titles keep playing from the new address.'),
+                          err => (err && err.text ? err.text() : Promise.resolve(''))
+                              .then(t => alertMsg(t || 'Could not reach this Member at the new address.')));
             });
 
             q('.js-checknow').addEventListener('click', () => {
