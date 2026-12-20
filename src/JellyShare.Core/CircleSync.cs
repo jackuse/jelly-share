@@ -14,11 +14,14 @@ public sealed record CircleLibrary(string Name, LibraryKind Kind, string Path);
 /// <param name="Reprobe">.strm files the Home server must probe again: their stream format may have changed (an owner's
 /// Circle bitrate cap changed, the owner replaced the file, or the title now plays from another file) or they got new
 /// subtitle files, which the Home server only notices when it probes.</param>
+/// <param name="VersionsWithheld">Versions not written yet because their title's own .strm is new: run a Sync again
+/// once the Home server has scanned it (see CircleSync.RunAsync).</param>
 public sealed record SyncReport(
     IReadOnlyDictionary<string, MemberStatus> Members,
     int RemoteTitles,
     IReadOnlyDictionary<LibraryKind, StrmChanges> Changes,
-    IReadOnlyList<string> Reprobe)
+    IReadOnlyList<string> Reprobe,
+    int VersionsWithheld = 0)
 {
     /// <summary>True when a Circle library changed on disk and needs a library scan.</summary>
     public bool Changed => Changes.Values.Any(c => c.Any);
@@ -86,10 +89,10 @@ public sealed class CircleSync
                         last.Entries.Count,
                         last.BitrateCap,
                         now,
-                        HeldDrop: read.Entries.Count);
+                        HeldDrop: read.Entries.Count).WithUnidentified(last.Entries);
                     break;
                 case CatalogResult.Read read:
-                    states[member.Name] = new MemberState(MemberStatus.Reachable, null, read.Entries.Count, read.BitrateCap, now);
+                    states[member.Name] = new MemberState(MemberStatus.Reachable, null, read.Entries.Count, read.BitrateCap, now).WithUnidentified(read.Entries);
                     if (_cache.Load(member.Name) is { } previous)
                     {
                         if (previous.BitrateCap != read.BitrateCap)
@@ -119,7 +122,8 @@ public sealed class CircleSync
                         catalogs.Add(cached);
                     }
 
-                    states[member.Name] = new MemberState(MemberStatus.Offline, offline.Reason, cached?.Entries.Count ?? 0, cached?.BitrateCap, lastReachable);
+                    states[member.Name] = new MemberState(MemberStatus.Offline, offline.Reason, cached?.Entries.Count ?? 0, cached?.BitrateCap, lastReachable)
+                        .WithUnidentified(cached?.Entries ?? []);
                     break;
                 case CatalogResult.Revoked revoked:
                     _cache.Remove(member.Name);
@@ -143,18 +147,35 @@ public sealed class CircleSync
         var byName = memberList.ToDictionary(m => m.Name, StringComparer.OrdinalIgnoreCase);
         var changes = new Dictionary<LibraryKind, StrmChanges>();
         var reprobe = new List<string>();
+        var withheld = 0;
         foreach (var library in Libraries)
         {
             var prefix = FolderOf(library.Kind) + "/";
             var titles = plan.Where(t => t.RelativePath.StartsWith(prefix, StringComparison.Ordinal)).ToList();
             var subtitles = SubtitleTargets(titles, prefix, entries);
-            reprobe.AddRange(plan
-                .Where(t => t.RelativePath.StartsWith(prefix, StringComparison.Ordinal) && MustReprobe(t))
-                .Select(t => Path.GetFullPath(Path.Combine(library.Path, t.RelativePath[prefix.Length..]))));
-            var applied = StrmFolder.Apply(
-                library.Path,
-                titles.ToDictionary(t => t.RelativePath[prefix.Length..], t => _links.Title(t.Key) + "\n"),
-                subtitles.Select(s => s.RelativePath));
+            reprobe.AddRange(titles
+                .Where(MustReprobe)
+                .SelectMany(t => t.Versions.Select(v => v.RelativePath).Prepend(t.RelativePath))
+                .Select(p => Path.GetFullPath(Path.Combine(library.Path, p[prefix.Length..]))));
+            // The title's own .strm plays the automatic choice; each version's .strm plays one Member's file. Versions of a
+            // title whose .strm is new wait for the next pass: scanned together, Jellyfin gives a renamed title's watch
+            // state to whichever new item it meets first, often a version (docs/spikes/04-strm-versions.md).
+            var strms = titles.ToDictionary(t => t.RelativePath[prefix.Length..], t => _links.Title(t.Key) + "\n");
+            foreach (var t in titles)
+            {
+                if (!File.Exists(Path.Combine(library.Path, t.RelativePath[prefix.Length..])))
+                {
+                    withheld += t.Versions.Count;
+                    continue;
+                }
+
+                foreach (var v in t.Versions)
+                {
+                    strms[v.RelativePath[prefix.Length..]] = _links.Version(t.Key, v) + "\n";
+                }
+            }
+
+            var applied = StrmFolder.Apply(library.Path, strms, subtitles.Select(s => s.RelativePath));
             var downloaded = await DownloadMissingAsync(library.Path, subtitles, byName, ct).ConfigureAwait(false);
             changes[library.Kind] = applied with { Added = applied.Added + downloaded.Count };
             reprobe.AddRange(downloaded.Select(t => Path.GetFullPath(Path.Combine(library.Path, t.StrmPath))));
@@ -162,7 +183,7 @@ public sealed class CircleSync
 
         CopyIndex.Write(_dataFolder, plan);
         new CircleState(now, plan.Count, states).Save(_dataFolder);
-        return new SyncReport(statuses, plan.Count, changes, reprobe.Distinct(StringComparer.Ordinal).ToList());
+        return new SyncReport(statuses, plan.Count, changes, reprobe.Distinct(StringComparer.Ordinal).ToList(), withheld);
     }
 
     /// <summary>

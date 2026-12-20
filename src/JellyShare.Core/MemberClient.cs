@@ -38,6 +38,22 @@ public sealed class MemberClient : ICatalogSource, ICopyStreams, IMarkerSource
         return new CircleSession(body.AccessToken, body.User.Id);
     }
 
+    /// <summary>Says whether a Jellyfin answers at a friend's address, without logging in (the wizard's address check).</summary>
+    public async Task<ServerProbe> ProbeAsync(Uri baseUrl, CancellationToken ct)
+    {
+        try
+        {
+            var info = await GetAsync<PublicInfoDto>(baseUrl, "System/Info/Public", null, ct).ConfigureAwait(false);
+            return info.Version is { Length: > 0 }
+                ? new ServerProbe(true, info.ServerName, info.Version, null)
+                : new ServerProbe(false, null, null, "something answers there, but not a Jellyfin");
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException or NotSupportedException)
+        {
+            return new ServerProbe(false, null, null, ex is JsonException ? "something answers there, but not a Jellyfin" : ex.Message);
+        }
+    }
+
     /// <summary>
     /// Reads a Member's Catalog and says what their Home server's answer means:
     /// 401/403 is Revoked; no answer, an HTTP error or an unreadable body is Offline.
@@ -64,7 +80,7 @@ public sealed class MemberClient : ICatalogSource, ICopyStreams, IMarkerSource
     /// RemoteClientBitrateLimit) is asked for explicitly, so the owner's server streams the raw file when
     /// it fits under the cap and transcodes otherwise, whether or not it sees this server as remote.
     /// </summary>
-    public async Task<CopyOpen> OpenAsync(Member member, string itemId, string? range, CancellationToken ct)
+    public async Task<CopyOpen> OpenAsync(Member member, string itemId, string? range, CancellationToken ct, string? mediaSourceId = null)
     {
         try
         {
@@ -73,7 +89,7 @@ public sealed class MemberClient : ICatalogSource, ICopyStreams, IMarkerSource
 
             using var infoReq = new HttpRequestMessage(HttpMethod.Post, new Uri(member.BaseUrl, $"Items/{itemId}/PlaybackInfo?userId={me.Id}"))
             {
-                Content = JsonContent.Create(new { DeviceProfile = RelayProfile, MaxStreamingBitrate = cap ?? NoBitrateLimit, AutoOpenLiveStream = false }, options: PascalCase),
+                Content = JsonContent.Create(new { DeviceProfile = RelayProfile, MaxStreamingBitrate = cap ?? NoBitrateLimit, AutoOpenLiveStream = false, MediaSourceId = mediaSourceId }, options: PascalCase),
             };
             infoReq.Headers.Authorization = Auth(member.Token);
             using var infoRes = await _http.SendAsync(infoReq, ct).ConfigureAwait(false);
@@ -81,9 +97,12 @@ public sealed class MemberClient : ICatalogSource, ICopyStreams, IMarkerSource
             var info = await infoRes.Content.ReadFromJsonAsync<PlaybackInfoDto>(ct).ConfigureAwait(false);
             // Several versions of one title (4K and 1080p files): Jellyfin lists the best first. Take the first the owner
             // sends as is, so a version under the cap plays raw instead of transcoding a bigger one.
-            var source = info?.MediaSources.FirstOrDefault(s => s.SupportsDirectStream || s.SupportsDirectPlay)
-                         ?? info?.MediaSources.FirstOrDefault()
-                         ?? throw new InvalidOperationException("No media source");
+            // A chosen version is that file or nothing.
+            var source = mediaSourceId is not null
+                ? info?.MediaSources.FirstOrDefault(s => s.Id == mediaSourceId) ?? throw new InvalidOperationException("The owner no longer has this version")
+                : info?.MediaSources.FirstOrDefault(s => s.SupportsDirectStream || s.SupportsDirectPlay)
+                  ?? info?.MediaSources.FirstOrDefault()
+                  ?? throw new InvalidOperationException("No media source");
 
             if (source.SupportsDirectStream || source.SupportsDirectPlay)
             {
@@ -251,6 +270,7 @@ public sealed class MemberClient : ICatalogSource, ICopyStreams, IMarkerSource
         }
 
         var entries = new List<CatalogEntry>();
+        var several = new List<string>();
         await foreach (var item in PagesAsync(baseUrl, token, me.Id, "Movie,Episode", ct).ConfigureAwait(false))
         {
             if (string.Equals(item.LocationType, "Virtual", StringComparison.OrdinalIgnoreCase))
@@ -259,9 +279,15 @@ public sealed class MemberClient : ICatalogSource, ICopyStreams, IMarkerSource
             }
 
             var ids = item.ProviderIds ?? new Dictionary<string, string>();
+            if (item.MediaSourceCount > 1)
+            {
+                several.Add(item.Id);
+            }
+
+            IReadOnlyList<SourceFile> sources = [new SourceFile(item.Id, Width(item.MediaStreams))];
             if (item.Type == "Movie")
             {
-                entries.Add(new CatalogEntry(new Title(TitleKind.Movie, item.Name ?? string.Empty, item.ProductionYear, ids), item.Id, Subtitles(item), Media(item)));
+                entries.Add(new CatalogEntry(new Title(TitleKind.Movie, item.Name ?? string.Empty, item.ProductionYear, ids), item.Id, Subtitles(item), Media(item), sources));
             }
             else if (item.Type == "Episode")
             {
@@ -280,12 +306,28 @@ public sealed class MemberClient : ICatalogSource, ICopyStreams, IMarkerSource
                         EpisodeEnd: item.IndexNumberEnd),
                     item.Id,
                     Subtitles(item),
-                    Media(item)));
+                    Media(item),
+                    sources));
             }
         }
 
-        return (entries, cap);
+        // Titles with several files at this owner (a 4K and a 1080p file): their files, asked only for them, since
+        // MediaSources weighs as much as the whole item.
+        var files = new Dictionary<string, IReadOnlyList<SourceFile>>(StringComparer.Ordinal);
+        foreach (var chunk in several.Chunk(50))
+        {
+            var page = await GetAsync<ItemsPage>(baseUrl, $"Items?userId={me.Id}&ids={string.Join(',', chunk)}&fields=MediaSources&enableImages=false&enableUserData=false", token, ct).ConfigureAwait(false);
+            foreach (var item in page.Items.Where(i => i.MediaSources is { Count: > 0 }))
+            {
+                files[item.Id] = item.MediaSources!.Select(m => new SourceFile(m.Id, Width(m.MediaStreams))).ToList();
+            }
+        }
+
+        return (entries.Select(e => files.TryGetValue(e.ItemId, out var f) ? e with { Sources = f } : e).ToList(), cap);
     }
+
+    private static int? Width(IEnumerable<StreamDto>? streams) =>
+        streams?.FirstOrDefault(s => s.Type == "Video" && !s.IsExternal)?.Width;
 
     /// <summary>Downloads one external subtitle as text; null on any failure.</summary>
     public async Task<string?> ReadSubtitleAsync(Member member, string itemId, ExternalSubtitle subtitle, CancellationToken ct)
@@ -326,7 +368,7 @@ public sealed class MemberClient : ICatalogSource, ICopyStreams, IMarkerSource
         {
             var path = string.Create(
                 CultureInfo.InvariantCulture,
-                $"Items?userId={userId}&recursive=true&includeItemTypes={types}&fields=ProviderIds,MediaStreams&enableImages=false&enableUserData=false&startIndex={start}&limit={PageSize}");
+                $"Items?userId={userId}&recursive=true&includeItemTypes={types}&fields=ProviderIds,MediaStreams,MediaSourceCount&enableImages=false&enableUserData=false&startIndex={start}&limit={PageSize}");
             var page = await GetAsync<ItemsPage>(baseUrl, path, token, ct).ConfigureAwait(false);
             foreach (var item in page.Items)
             {
@@ -340,7 +382,7 @@ public sealed class MemberClient : ICatalogSource, ICopyStreams, IMarkerSource
         }
     }
 
-    private async Task<T> GetAsync<T>(Uri baseUrl, string path, string token, CancellationToken ct)
+    private async Task<T> GetAsync<T>(Uri baseUrl, string path, string? token, CancellationToken ct)
     {
         using var req = new HttpRequestMessage(HttpMethod.Get, new Uri(baseUrl, path));
         req.Headers.Authorization = Auth(token);
@@ -356,11 +398,13 @@ public sealed class MemberClient : ICatalogSource, ICopyStreams, IMarkerSource
         return new AuthenticationHeaderValue("MediaBrowser", token is null ? value : $"{value}, Token=\"{token}\"");
     }
 
+    private sealed record PublicInfoDto(string? ServerName, string? Version);
+
     private sealed record AuthResult(string AccessToken, ItemDto User);
 
     private sealed record PolicyDto(long? RemoteClientBitrateLimit);
 
-    private sealed record StreamDto(string? Type, int Index, string? Codec, string? Language, bool IsExternal, bool IsForced, bool IsHearingImpaired);
+    private sealed record StreamDto(string? Type, int Index, string? Codec, string? Language, bool IsExternal, bool IsForced, bool IsHearingImpaired, int? Width = null);
 
     private sealed record MediaSourceDto(string Id, bool SupportsDirectStream, bool SupportsDirectPlay, string? TranscodingUrl);
 
@@ -386,5 +430,9 @@ public sealed class MemberClient : ICatalogSource, ICopyStreams, IMarkerSource
         long? RunTimeTicks,
         string? LocationType,
         PolicyDto? Policy = null,
-        List<StreamDto>? MediaStreams = null);
+        List<StreamDto>? MediaStreams = null,
+        int? MediaSourceCount = null,
+        List<SourceDto>? MediaSources = null);
+
+    private sealed record SourceDto(string Id, List<StreamDto>? MediaStreams);
 }

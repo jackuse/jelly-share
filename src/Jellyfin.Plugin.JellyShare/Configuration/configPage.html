@@ -7,7 +7,7 @@
 <body>
 <!--
   Three views in one plugin page, styled like Dashboard > Users: the Member cards, one Member's detail, and the
-  "Add a Member" form. Never write a dollar sign followed by a brace in this file: jellyfin-web treats it as a
+  "Add a Member" wizard. Never write a dollar sign followed by a brace in this file: jellyfin-web treats it as a
   translation key and rewrites it before the script runs.
 -->
 <div id="JellyShareConfigPage" data-role="page" class="page type-interior pluginConfigurationPage" data-require="emby-input,emby-button">
@@ -32,6 +32,12 @@
         #JellyShareConfigPage .js-check { margin-top: 0.8em; min-height: 1.4em; }
         #JellyShareConfigPage form { max-width: 54em; }
         #JellyShareConfigPage .js-toolbar .material-icons { margin-right: 0.4em; }
+        #JellyShareConfigPage .js-step.hide, #JellyShareConfigPage .js-w-account.hide, #JellyShareConfigPage .js-w-next3.hide, #JellyShareConfigPage .js-w-finish.hide { display: none; }
+        #JellyShareConfigPage .js-steps { display: flex; gap: 1.5em; flex-wrap: wrap; padding-left: 1.2em; margin: 0.5em 0 1.5em; }
+        #JellyShareConfigPage .js-steps li { opacity: 0.5; }
+        #JellyShareConfigPage .js-steps li.js-current { opacity: 1; font-weight: bold; }
+        #JellyShareConfigPage .js-steps li.js-passed { opacity: 0.8; }
+        #JellyShareConfigPage .js-step { max-width: 54em; }
     </style>
     <div data-role="content">
         <div class="content-primary">
@@ -74,6 +80,7 @@
                 <dl class="js-facts">
                     <dt>Status</dt><dd class="js-d-status"></dd>
                     <dt>Titles shared</dt><dd class="js-d-titles"></dd>
+                    <dt class="js-d-unid-label hide">Not shared</dt><dd class="js-d-unid hide"></dd>
                     <dt>Bitrate cap</dt><dd class="js-d-cap"></dd>
                     <dt>Last reachable</dt><dd class="js-d-seen"></dd>
                     <dt>Home server</dt><dd class="js-d-url"></dd>
@@ -101,23 +108,71 @@
                 </form>
             </div>
 
-            <!-- View 3: add a Member -->
+            <!-- View 3: add a Member, as a wizard: each step is checked before the next -->
             <div class="js-view hide" data-view="add">
                 <div class="sectionTitleContainer flex align-items-center">
                     <button is="paper-icon-button-light" type="button" class="paper-icon-button-light js-back" title="Back"><span class="material-icons arrow_back" aria-hidden="true"></span></button>
                     <h2 class="sectionTitle">Add a Member</h2>
                 </div>
-                <p class="fieldDescription">Your friend first creates a restricted <b>Circle account</b> for you on their Jellyfin and shares their server with you on Tailscale. Enter what they sent you: the password is exchanged for a token and not stored.</p>
-                <form class="js-addform">
-                    <div class="inputContainer"><input is="emby-input" type="text" class="js-a-name" label="Member name" required />
-                        <div class="fieldDescription">A label for this friend, shown on their card.</div></div>
-                    <div class="inputContainer"><input is="emby-input" type="url" class="js-a-url" label="Home server address" placeholder="http://paul.tailnet.ts.net:8096" required />
-                        <div class="fieldDescription">Their Tailscale address, with the port.</div></div>
-                    <div class="inputContainer"><input is="emby-input" type="text" class="js-a-user" label="Circle account user name" required /></div>
-                    <div class="inputContainer"><input is="emby-input" type="password" class="js-a-pw" label="Circle account password" required /></div>
-                    <button is="emby-button" type="submit" class="raised button-submit block"><span>Add Member</span></button>
-                    <button is="emby-button" type="button" class="raised button-cancel block js-back"><span>Cancel</span></button>
-                </form>
+                <ol class="js-steps">
+                    <li data-step="1">Their account on your server</li>
+                    <li data-step="2">Tailscale</li>
+                    <li data-step="3">Their server</li>
+                    <li data-step="4">Your account on their server</li>
+                </ol>
+
+                <div class="js-step" data-step="1">
+                    <p class="fieldDescription">Your friend reads your server through a restricted <b>Circle account</b>. Jelly Share makes it for you: it can read the libraries you tick and nothing else (no deleting, no downloading, no live TV), and never sees your Circle libraries.</p>
+                    <form class="js-w1">
+                        <div class="inputContainer"><input is="emby-input" type="text" class="js-w-name" label="Friend's name" required />
+                            <div class="fieldDescription">Shown on their card here; their account is named circle-&lt;name&gt;.</div></div>
+                        <div class="js-w-libs"></div>
+                        <div class="inputContainer"><input is="emby-input" type="number" min="0" step="0.5" class="js-w-cap" label="Circle bitrate cap (Mbit/s)" placeholder="No cap" />
+                            <div class="fieldDescription">Above it, your server transcodes before sending; below it, the file is sent as is. Keep it under your upload speed. Empty: no cap.</div></div>
+                        <button is="emby-button" type="submit" class="raised button-submit block"><span>Create their Circle account</span></button>
+                        <button is="emby-button" type="button" class="raised button-cancel block js-w-skip1"><span>I already made it: next</span></button>
+                    </form>
+                    <div class="js-w-account hide">
+                        <p>Send this to your friend, with your server's Tailscale address (for example <code>http://yourserver.tailnet.ts.net:8096</code>). The password is shown only now.</p>
+                        <dl class="js-facts">
+                            <dt>User name</dt><dd><code class="js-w-user"></code></dd>
+                            <dt>Password</dt><dd><code class="js-w-pw"></code></dd>
+                            <dt>Shares</dt><dd class="js-w-shares"></dd>
+                        </dl>
+                        <button is="emby-button" type="button" class="raised button-submit block js-w-next1"><span>Next</span></button>
+                    </div>
+                </div>
+
+                <div class="js-step hide" data-step="2">
+                    <p class="fieldDescription">Your servers reach each other over Tailscale, installed on the servers only (not on TVs or phones).</p>
+                    <ol>
+                        <li>In the Tailscale admin console, <b>Share</b> your server's machine with your friend's Tailscale account.</li>
+                        <li>Your friend does the same with theirs. Accept their share in the email or link they send.</li>
+                    </ol>
+                    <label class="checkboxContainer"><input is="emby-checkbox" type="checkbox" class="js-w-shared" /><span>Done: we shared our servers</span></label>
+                    <button is="emby-button" type="button" class="raised button-submit block js-w-next2" disabled><span>Next</span></button>
+                </div>
+
+                <div class="js-step hide" data-step="3">
+                    <form class="js-w3">
+                        <div class="inputContainer"><input is="emby-input" type="url" class="js-w-url" label="Their server's address" placeholder="http://paul.tailnet.ts.net:8096" required />
+                            <div class="fieldDescription">Their Tailscale address, with the port.</div></div>
+                        <button is="emby-button" type="submit" class="raised button-submit block"><span>Check the address</span></button>
+                    </form>
+                    <div class="js-check js-w-found"></div>
+                    <button is="emby-button" type="button" class="raised button-submit block js-w-next3 hide"><span>Next</span></button>
+                </div>
+
+                <div class="js-step hide" data-step="4">
+                    <p class="fieldDescription">Enter the Circle account your friend made for you on their server. The password is exchanged for a token and not stored.</p>
+                    <form class="js-w4">
+                        <div class="inputContainer"><input is="emby-input" type="text" class="js-w-auser" label="Circle account user name" required /></div>
+                        <div class="inputContainer"><input is="emby-input" type="password" class="js-w-apw" label="Circle account password" required /></div>
+                        <button is="emby-button" type="submit" class="raised button-submit block"><span>Add the Member</span></button>
+                    </form>
+                    <div class="js-check js-w-done"></div>
+                    <button is="emby-button" type="button" class="raised button-submit block js-w-finish hide"><span>Sync now and finish</span></button>
+                </div>
             </div>
 
         </div>
@@ -249,6 +304,14 @@
                 status.textContent = '';
                 status.appendChild(statusNode(st, labels[st] + (m.Reason ? ' (' + m.Reason + ')' : '')));
                 q('.js-d-titles').textContent = m.Titles == null ? '—' : String(m.Titles);
+                // Titles with no TMDB/IMDB/TVDB id on the owner's server are left out: name a few so the owner can fix them.
+                const unid = m.Unidentified || 0;
+                q('.js-d-unid-label').classList.toggle('hide', unid === 0);
+                q('.js-d-unid').classList.toggle('hide', unid === 0);
+                const names = m.UnidentifiedNames || [];
+                q('.js-d-unid').textContent = unid === 0 ? '' : unid + (unid === 1 ? ' title' : ' titles')
+                    + ' with no TMDB, IMDB or TVDB id on their server: ' + names.join(', ')
+                    + (unid > names.length ? ', …' : '') + '. Identify them there to share them.';
                 q('.js-d-cap').textContent = m.Status ? mbps(m.BitrateCap) : '—';
                 q('.js-d-seen').textContent = ago(m.LastReachable);
                 q('.js-d-url').textContent = m.BaseUrl;
@@ -276,14 +339,127 @@
             }
 
             page.querySelectorAll('.js-back').forEach(b => b.addEventListener('click', backToList));
-            q('.js-add').addEventListener('click', () => { q('.js-addform').reset(); show('add'); });
+            const errorText = err => (err && err.text ? err.text() : Promise.resolve(''));
 
-            q('.js-addform').addEventListener('submit', e => {
+            // ---- Add-a-Member wizard: 1 their account here, 2 Tailscale, 3 their address, 4 our account there ----
+            let wizard = {};
+            function step(n) {
+                wizard.step = n;
+                page.querySelectorAll('.js-step').forEach(el => el.classList.toggle('hide', el.getAttribute('data-step') !== String(n)));
+                page.querySelectorAll('.js-steps li').forEach(li => {
+                    const k = Number(li.getAttribute('data-step'));
+                    li.classList.toggle('js-current', k === n);
+                    li.classList.toggle('js-passed', k < n);
+                });
+                window.scrollTo(0, 0);
+            }
+            function startWizard() {
+                wizard = {};
+                ['.js-w1', '.js-w3', '.js-w4'].forEach(f => q(f).reset());
+                q('.js-w-account').classList.add('hide');
+                q('.js-w-shared').checked = false;
+                q('.js-w-next2').disabled = true;
+                ['.js-w-found', '.js-w-done'].forEach(c => { q(c).textContent = ''; });
+                q('.js-w-next3').classList.add('hide');
+                q('.js-w-finish').classList.add('hide');
+                const libs = q('.js-w-libs');
+                libs.textContent = 'Loading your libraries…';
+                api('GET', 'JellyShare/Wizard/Libraries').then(list => {
+                    libs.textContent = '';
+                    const title = document.createElement('h3');
+                    title.className = 'checkboxListLabel';
+                    title.textContent = 'Libraries to share';
+                    libs.appendChild(title);
+                    list.forEach(l => {
+                        const label = document.createElement('label');
+                        label.className = 'checkboxContainer';
+                        label.style.display = 'block';
+                        const box = document.createElement('input');
+                        box.type = 'checkbox';
+                        box.className = 'js-w-lib';
+                        box.value = l.Id;
+                        box.checked = true;
+                        const text = document.createElement('span');
+                        text.textContent = ' ' + l.Name;
+                        label.appendChild(box);
+                        label.appendChild(text);
+                        libs.appendChild(label);
+                    });
+                }, () => { libs.textContent = 'Could not list your libraries.'; });
+                step(1);
+                show('add');
+            }
+            q('.js-add').addEventListener('click', startWizard);
+
+            q('.js-w1').addEventListener('submit', e => {
                 e.preventDefault();
-                addMember(q('.js-a-name').value.trim(), q('.js-a-url').value.trim(), q('.js-a-user').value.trim(), q('.js-a-pw').value)
-                    .then(() => { q('.js-a-pw').value = ''; return load(); })
-                    .then(() => { backToList(); alertMsg('Member added. Their titles appear after the next Sync: press Sync now.'); },
-                          () => alertMsg('Could not add this Member: check the address and the Circle account.'));
+                const ids = Array.from(page.querySelectorAll('.js-w-lib')).filter(b => b.checked).map(b => b.value);
+                wizard.name = q('.js-w-name').value.trim();
+                loading(true);
+                api('POST', 'JellyShare/Wizard/CircleAccount', { Friend: wizard.name, LibraryIds: ids, BitrateCapMbps: Number(q('.js-w-cap').value || 0) })
+                    .finally(() => loading(false))
+                    .then(a => {
+                        q('.js-w-user').textContent = a.UserName;
+                        q('.js-w-pw').textContent = a.Password;
+                        q('.js-w-shares').textContent = a.Libraries + (a.Libraries === 1 ? ' library' : ' libraries') + ', bitrate cap ' + mbps(a.BitrateCap);
+                        q('.js-w1').classList.add('hide');
+                        q('.js-w-account').classList.remove('hide');
+                    }, err => errorText(err).then(t => alertMsg(t || 'Could not create the Circle account.')));
+            });
+            q('.js-w-skip1').addEventListener('click', () => {
+                wizard.name = q('.js-w-name').value.trim();
+                if (!wizard.name) { alertMsg("Enter your friend's name first: it labels their card."); return; }
+                step(2);
+            });
+            q('.js-w-next1').addEventListener('click', () => { q('.js-w1').classList.remove('hide'); step(2); });
+            q('.js-w-shared').addEventListener('change', () => { q('.js-w-next2').disabled = !q('.js-w-shared').checked; });
+            q('.js-w-next2').addEventListener('click', () => step(3));
+
+            q('.js-w3').addEventListener('submit', e => {
+                e.preventDefault();
+                const out = q('.js-w-found');
+                const url = q('.js-w-url').value.trim();
+                out.textContent = 'Checking…';
+                q('.js-w-next3').classList.add('hide');
+                api('POST', 'JellyShare/Wizard/Probe', { BaseUrl: url }).then(r => {
+                    out.textContent = '';
+                    if (r.Answers) {
+                        wizard.url = url;
+                        out.appendChild(statusNode('Reachable', 'Found ' + (r.ServerName || 'a Jellyfin server') + ', Jellyfin ' + r.Version + '.'));
+                        q('.js-w-next3').classList.remove('hide');
+                    } else {
+                        out.appendChild(statusNode('Offline', 'No Jellyfin answers there (' + r.Reason + '). Check the port, that their server is on, and that you accepted their Tailscale share.'));
+                    }
+                }, err => errorText(err).then(t => { out.textContent = t || 'The check failed.'; }));
+            });
+            q('.js-w-next3').addEventListener('click', () => step(4));
+
+            q('.js-w4').addEventListener('submit', e => {
+                e.preventDefault();
+                const out = q('.js-w-done');
+                out.textContent = 'Logging in…';
+                addMember(wizard.name, wizard.url, q('.js-w-auser').value.trim(), q('.js-w-apw').value)
+                    .then(() => {
+                        q('.js-w-apw').value = '';
+                        out.textContent = 'Logged in. Reading their titles…';
+                        return api('POST', 'JellyShare/Members/' + encodeURIComponent(wizard.name) + '/Check');
+                    })
+                    .then(r => {
+                        out.textContent = '';
+                        out.appendChild(r.Status === 'Reachable'
+                            ? statusNode('Reachable', wizard.name + ' shares ' + r.Titles + ' titles with you, bitrate cap ' + mbps(r.BitrateCap) + '.'
+                                + (r.Titles === 0 ? ' None yet: ask them to tick their libraries in your Circle account.' : ''))
+                            : statusNode(r.Status, labels[r.Status] + (r.Reason ? ': ' + r.Reason : '')));
+                        q('.js-w-finish').classList.remove('hide');
+                        return load();
+                    }, err => errorText(err).then(t => { out.textContent = t || 'Could not log in with this account. Check the user name and password your friend sent.'; }));
+            });
+            q('.js-w-finish').addEventListener('click', () => {
+                api('POST', 'JellyShare/Sync').then(() => {
+                    backToList();
+                    alertMsg('Sync started. Their titles appear in the Circle libraries in a few minutes.');
+                    setTimeout(load, 3000);
+                });
             });
 
             q('.js-relogin').addEventListener('submit', e => {

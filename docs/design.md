@@ -47,11 +47,12 @@ Outcome of the 2026-12-16 grilling session. Vocabulary: [GLOSSARY.md](../GLOSSAR
 - Intro and credits markers come from the owner (Jellyfin's media segments, e.g. made there by Intro Skipper), through a media segment provider: clients then offer *Skip intro* on Remote titles. They are read from the first Copy, the one that plays, so their times match. Jellyfin asks every provider about every title every 12 hours; to spare the owners, a title is only asked about when new, when it plays from another Copy, a day later when it had no markers, or a month later. New titles get theirs right after the scan that adds them (up to 200 per scan).
 - Parental ratings come from the viewer's own metadata fetch and work as for local titles. A title without a rating is shown unless *Block items with no rating* is set.
 - Several versions of one title on one owner (4K and 1080p files) are one item with several media sources there. The plugin plays the first one the owner can send as is, so under a cap a smaller version is relayed raw rather than the best one transcoded.
+- **Choosing a version**: when a title has more than one file in the Circle (two Members, or a 4K and a 1080p file at one), the viewer can pick one in Jellyfin's version list. The title's own `.strm` stays first and automatic (with fallback). Next to it, the Sync writes one `<title> - <member> <4K|Full HD|HD|SD>.strm` per file; its Play URL names the Member, the item and the media source, and plays that file only, with no fallback, since another file is not what was picked. Labels never hold a resolution such as `1080p`: Jellyfin would make that version an episode's main item, which loses its watch state ([spike 04](spikes/04-strm-versions.md)). Each version is probed once, like a title. External subtitles and markers come with the automatic choice only.
 - Watch progress stays on the viewer's server, under the viewer's own user. It is not carried over if the viewer later gets their own Copy.
 
 ## Membership
 
-- Members are added manually: each creates the other's Circle account and shares their server on Tailscale. In the plugin page you then enter the Member's Tailscale address and Circle account credentials. The plugin keeps a token, not the password.
+- Members are added with a wizard in the plugin page, which checks each step before the next: (1) it makes the friend's Circle account on this server (`circle-<name>`, the ticked libraries only and never the Circle libraries, the Circle bitrate cap, no deleting or downloading) and shows its generated password once; (2) the two Members share their servers on Tailscale; (3) it checks that a Jellyfin answers at the friend's address (`/System/Info/Public`, no login); (4) it logs in with the Circle account the friend made, keeps a token and not the password, and reads the friend's Catalog. Steps 1 and 2 can be skipped when already done. Tailscale sharing itself stays manual: the plugin cannot do it.
 - When a Member's Home server moves (a new Tailscale name), **Change the address** keeps the token: it is checked against the new address first, and refused if no Jellyfin answers there or if that Jellyfin does not know the token.
 - To remove a Member, delete them in the plugin (their titles disappear at the next Sync), disable their Circle account, and revoke the Tailscale share.
 
@@ -68,3 +69,9 @@ Outcome of the 2026-12-16 grilling session. Vocabulary: [GLOSSARY.md](../GLOSSAR
 5. ~~Config page~~: done. Member cards with status and detail, Add / Check now / Log in again / Remove, Sync now, and an automatic playback address that follows the server's HTTP port and base URL (editable).
 
 Left: hosting the release (`scripts/release.sh` builds the zip and the repository manifest; install from it and the update from 0.1.0 to 0.2.0 through Jellyfin's *Update Plugins* task are tested), a check on Android TV and mobile clients, and two real machines over Tailscale (including the probe traffic: about one second of each file, read once per Remote title; [spikes/03-probe-load.md](spikes/03-probe-load.md)). The Sync itself handles 12,000 Remote titles in about 5 s.
+
+## Possible improvements
+
+Seen in other tools (2026-12-20 comparison), not planned:
+
+- **A per-Member stream limit** (MSFP has one, with a transcode limit and priority to local users). Today only the Circle bitrate cap protects an owner's upload; with about 4 Members that is enough. A way to do it: each owner publishes a maximum number of streams, and the viewer's Home server refuses a play beyond it.

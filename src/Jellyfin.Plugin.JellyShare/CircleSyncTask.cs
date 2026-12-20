@@ -77,6 +77,18 @@ public sealed class CircleSyncTask : IScheduledTask
         CircleCleanup.RemoveGone(_library, plugin.CircleRoot, _log);
         var created = await EnsureLibrariesAsync(sync.Libraries).ConfigureAwait(false);
         await ForceRelayAsync(sync.Libraries).ConfigureAwait(false);
+        if (report.VersionsWithheld > 0)
+        {
+            // New titles have versions: their own .strm must be scanned alone first, or a renamed title's watch state can
+            // go to one of its versions. Scan now, then write the versions in a second pass.
+            _log.LogInformation("Jelly Share: scanning {Titles} Remote titles before adding {Versions} versions", report.RemoteTitles, report.VersionsWithheld);
+            await WaitForRunningScanAsync(cancellationToken).ConfigureAwait(false);
+            await _library.ValidateMediaLibrary(new Progress<double>(), cancellationToken).ConfigureAwait(false);
+            var versions = await sync.RunAsync(OwnTitles(plugin.CircleRoot), members, cancellationToken).ConfigureAwait(false);
+            report = versions with { Reprobe = report.Reprobe.Concat(versions.Reprobe).Distinct(StringComparer.Ordinal).ToList() };
+            created = false; // the scan above saw the libraries
+        }
+
         if (created || report.Changed)
         {
             await QueueLibraryScanAsync(cancellationToken).ConfigureAwait(false);
@@ -94,6 +106,12 @@ public sealed class CircleSyncTask : IScheduledTask
     /// </summary>
     private async Task QueueLibraryScanAsync(CancellationToken cancellationToken)
     {
+        await WaitForRunningScanAsync(cancellationToken).ConfigureAwait(false);
+        _library.QueueLibraryScan();
+    }
+
+    private async Task WaitForRunningScanAsync(CancellationToken cancellationToken)
+    {
         var scan = _tasks.ScheduledTasks.FirstOrDefault(t => t.ScheduledTask.Key == "RefreshLibrary");
         if (scan is not null && scan.State != TaskState.Idle)
         {
@@ -103,8 +121,6 @@ public sealed class CircleSyncTask : IScheduledTask
                 await Task.Delay(TimeSpan.FromSeconds(2), cancellationToken).ConfigureAwait(false);
             }
         }
-
-        _library.QueueLibraryScan();
     }
 
     /// <summary>This Member's own titles: everything outside the Circle libraries.</summary>

@@ -12,11 +12,14 @@ public class CirclePlaybackTests
 
         public List<(string Member, string ItemId, string? Range)> Calls { get; } = [];
 
+        public List<string?> SourceIds { get; } = [];
+
         public List<(string Member, string Path, string? Range)> PathCalls { get; } = [];
 
-        public Task<CopyOpen> OpenAsync(Member member, string itemId, string? range, CancellationToken ct)
+        public Task<CopyOpen> OpenAsync(Member member, string itemId, string? range, CancellationToken ct, string? mediaSourceId = null)
         {
             Calls.Add((member.Name, itemId, range));
+            SourceIds.Add(mediaSourceId);
             return Task.FromResult(ByItem[itemId]());
         }
 
@@ -170,5 +173,41 @@ public class CirclePlaybackTests
         await Play(streams, "movie-tmdb-1", "bytes=100-");
 
         Assert.Equal("bytes=100-", streams.Calls[0].Range);
+    }
+
+    private static Task<PlaybackOutcome> PlayVersion(FakeStreams streams, string key, VersionChoice choice) =>
+        new CirclePlayback(streams, Index, Links).OpenAsync(key, [Paul, Lea], null, CancellationToken.None, choice);
+
+    [Fact]
+    public async Task A_chosen_version_plays_that_members_file()
+    {
+        var streams = new FakeStreams { ByItem = { ["l1"] = () => Opened("lea"), ["p1"] = () => Opened("paul") } };
+
+        var playing = Assert.IsType<PlaybackOutcome.Playing>(await PlayVersion(streams, "movie-tmdb-1", new VersionChoice("paul", "p1", "ms2")));
+
+        await using var _ = playing.Stream;
+        Assert.Equal(new Copy("paul", "p1"), playing.Copy);
+        Assert.Equal(["ms2"], streams.SourceIds);
+    }
+
+    [Fact]
+    public async Task A_chosen_version_does_not_fall_back_to_another_member()
+    {
+        // The viewer picked this version on purpose: another file would not be what they chose.
+        var streams = new FakeStreams { ByItem = { ["l1"] = () => Opened("lea"), ["p1"] = () => new CopyOpen.Unavailable(MemberStatus.Offline, "timeout") } };
+
+        var none = Assert.IsType<PlaybackOutcome.NoCopyAvailable>(await PlayVersion(streams, "movie-tmdb-1", new VersionChoice("paul", "p1", "p1")));
+
+        Assert.Equal(["paul: Offline (timeout)"], none.Reasons);
+        Assert.Single(streams.Calls);
+    }
+
+    [Fact]
+    public async Task A_version_of_an_item_that_is_not_a_copy_of_the_title_is_refused()
+    {
+        var streams = new FakeStreams();
+
+        Assert.IsType<PlaybackOutcome.UnknownTitle>(await PlayVersion(streams, "movie-tmdb-1", new VersionChoice("paul", "other-item", "x")));
+        Assert.Empty(streams.Calls);
     }
 }

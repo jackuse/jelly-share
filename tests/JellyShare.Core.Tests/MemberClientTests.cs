@@ -24,13 +24,15 @@ public class MemberClientTests
                     """
                     {"Items":[
                       {"Id":"m1","Name":"Dune","Type":"Movie","ProductionYear":2024,"ProviderIds":{"Tmdb":"693134"},"LocationType":"FileSystem","RunTimeTicks":600000000,
-                       "MediaStreams":[{"Type":"Video","Index":0},{"Type":"Subtitle","Index":2,"Codec":"subrip","Language":"fra","IsExternal":true,"IsForced":true,"IsHearingImpaired":false},
+                       "MediaStreams":[{"Type":"Video","Index":0,"Width":3840},{"Type":"Subtitle","Index":2,"Codec":"subrip","Language":"fra","IsExternal":true,"IsForced":true,"IsHearingImpaired":false},
                                        {"Type":"Subtitle","Index":3,"Codec":"subrip","Language":"eng","IsExternal":false}]},
                       {"Id":"e1","Name":"System","Type":"Episode","SeriesId":"s1","SeriesName":"The Bear","ParentIndexNumber":1,"IndexNumber":1,"ProviderIds":{},"LocationType":"FileSystem"},
-                      {"Id":"e3","Name":"Two in one","Type":"Episode","SeriesId":"s1","SeriesName":"The Bear","ParentIndexNumber":1,"IndexNumber":3,"IndexNumberEnd":4,"ProviderIds":{},"LocationType":"FileSystem"},
+                      {"Id":"e3","Name":"Two in one","Type":"Episode","SeriesId":"s1","SeriesName":"The Bear","ParentIndexNumber":1,"IndexNumber":3,"IndexNumberEnd":4,"ProviderIds":{},"LocationType":"FileSystem","MediaSourceCount":2},
                       {"Id":"e2","Name":"Missing","Type":"Episode","SeriesId":"s1","ParentIndexNumber":1,"IndexNumber":2,"LocationType":"Virtual"}
                     ],"TotalRecordCount":3}
                     """,
+                _ when path.Contains("ids=e3", StringComparison.Ordinal) && path.Contains("fields=MediaSources", StringComparison.Ordinal) =>
+                    """{"Items":[{"Id":"e3","MediaSources":[{"Id":"e3","MediaStreams":[{"Type":"Audio","Index":0},{"Type":"Video","Index":1,"Width":1280}]},{"Id":"e3b","MediaStreams":[]}]}],"TotalRecordCount":1}""",
                 _ when path.StartsWith("/jf/Videos/m1/m1/Subtitles/2/Stream.srt", StringComparison.Ordinal) => "1\n00:00:01,000 --> 00:00:02,000\nBonjour\n",
                 _ when path.StartsWith("/jf/MediaSegments/m1", StringComparison.Ordinal) =>
                     """{"Items":[{"Id":"x","ItemId":"m1","Type":"Intro","StartTicks":10000000,"EndTicks":600000000},{"Id":"y","ItemId":"m1","Type":"Outro","StartTicks":30000000000,"EndTicks":31000000000}],"TotalRecordCount":2}""",
@@ -104,5 +106,20 @@ public class MemberClientTests
         var read = Assert.IsType<MarkersResult.Read>(await client.ReadMarkersAsync(paul, "m1", CancellationToken.None));
 
         Assert.Equal([new Marker("Intro", 10_000_000, 600_000_000), new Marker("Outro", 30_000_000_000, 31_000_000_000)], read.Markers);
+    }
+
+    [Fact]
+    public async Task Catalog_lists_each_file_of_a_title_with_its_width_fetching_them_only_for_titles_with_several()
+    {
+        var server = new FakeServer();
+        var client = new MemberClient(new HttpClient(server), "dev1");
+
+        var catalog = await client.GetCatalogAsync(new Uri("http://paul:8096/jf/"), "tok", CancellationToken.None);
+
+        Assert.Equal([new SourceFile("m1", 3840)], catalog[0].Sources);
+        Assert.Equal([new SourceFile("e1", null)], catalog[1].Sources);
+        Assert.Equal([new SourceFile("e3", 1280), new SourceFile("e3b", null)], catalog[2].Sources);
+        Assert.Single(server.Requests, r => r.RequestUri!.Query.Contains("fields=MediaSources", StringComparison.Ordinal));
+        Assert.Contains(server.Requests, r => r.RequestUri!.Query.Contains("MediaSourceCount", StringComparison.Ordinal));
     }
 }

@@ -105,7 +105,7 @@ grep -E "FAIL|ALL" "${TMPDIR:-/tmp}/int.log"
 3. Builds the plugin, installs it on A and restarts A.
 4. Runs `sync_check.py`, which drives the servers through the REST API. It prints `PASS`/`FAIL` for each check, then `ALL PASSED`, or exits 1. It works on freshly reset servers too.
 
-What it covers: the Sync and deduplication, subtitles, revoked and re-added accounts, relayed playback under and over the cap, the config page API, two owners with fallback when one is offline, removing a Member, a playback address set by hand, A on a non-default HTTP port, a restart in the middle of a Sync, a first Sync during a library scan, and a 12 Mbit/s file relayed raw when there is no cap, the version that fits the cap, an owner renaming a title, a one-session limit, and a Member's new address. It takes about 8 minutes.
+What it covers: the Sync and deduplication, subtitles, revoked and re-added accounts, relayed playback under and over the cap, the config page API, the add-a-Member wizard (the Circle account it makes, the address check), two owners with fallback when one is offline, a version chosen per owner (and no fallback for it), removing a Member, a playback address set by hand, A on a non-default HTTP port, a restart in the middle of a Sync, a first Sync during a library scan, and a 12 Mbit/s file relayed raw when there is no cap, the version that fits the cap, an owner renaming a title, a one-session limit, and a Member's new address. It takes about 8 minutes.
 
 ```bash
 ./tests/integration/playback.sh

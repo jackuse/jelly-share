@@ -20,7 +20,7 @@ public static partial class CirclePlanner
         // Deterministic: Members sorted by name, so names and Copy order don't depend on fetch order.
         var entries = catalogs
             .OrderBy(c => c.Member, StringComparer.Ordinal)
-            .SelectMany(c => c.Entries.Select(e => (c.Member, e.ItemId, e.Title, Keys: TitleKeys.All(e.Title))))
+            .SelectMany(c => c.Entries.Select(e => (c.Member, e.ItemId, e.Title, e.Sources, Keys: TitleKeys.All(e.Title))))
             .Where(e => e.Keys.Count > 0)
             .ToList();
 
@@ -46,18 +46,63 @@ public static partial class CirclePlanner
                 // the first Copy carrying that id names the title.
                 var best = g.OrderBy(e => Rank(e.Keys[0])).ThenBy(e => e.Keys[0], StringComparer.Ordinal).First();
                 var copies = g.Select(e => new Copy(e.Member, e.ItemId)).Distinct().ToList();
-                return (Key: best.Keys[0], best.Title, Copies: copies);
+                var files = g.DistinctBy(e => (e.Member, e.ItemId))
+                    .SelectMany(e => (e.Sources is { Count: > 0 } s ? s : [new SourceFile(e.ItemId, null)]).Select(f => (Copy: new Copy(e.Member, e.ItemId), File: f)))
+                    .ToList();
+                return (Key: best.Keys[0], best.Title, Copies: copies, Files: files);
             })
             .OrderBy(g => g.Key, StringComparer.Ordinal);
 
-        foreach (var (key, title, copies) in groups)
+        foreach (var (key, title, copies, files) in groups)
         {
             var path = title.Kind == TitleKind.Movie ? MoviePath(title) : EpisodePath(title, series);
-            result.Add(new RemoteTitle(key, title.Kind, path, copies));
+            result.Add(new RemoteTitle(key, title.Kind, path, copies, Versions(path, files)));
         }
 
         return result;
     }
+
+    /// <summary>
+    /// The versions offered next to the automatic .strm, one per file in the Circle, when there are several: Copies in
+    /// index order, then the owner's files in their order. Jellyfin groups "Name - label.strm" with "Name.strm".
+    /// </summary>
+    private static List<TitleVersion> Versions(string mainPath, IReadOnlyList<(Copy Copy, SourceFile File)> files)
+    {
+        if (files.Count < 2)
+        {
+            return [];
+        }
+
+        var stem = mainPath[..^".strm".Length];
+        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var versions = new List<TitleVersion>();
+        foreach (var (copy, file) in files)
+        {
+            var label = Safe(Quality(file.Width) is { } q ? $"{copy.Member} {q}" : copy.Member);
+            var unique = label;
+            for (var n = 2; !used.Add(unique); n++)
+            {
+                unique = string.Create(CultureInfo.InvariantCulture, $"{label} {n}");
+            }
+
+            versions.Add(new TitleVersion(copy, file.Id, unique, $"{stem} - {unique}.strm"));
+        }
+
+        return versions;
+    }
+
+    /// <summary>
+    /// A quality word for a video width. Never "1080p" and the like: Jellyfin 12.4 makes an episode version whose name
+    /// holds one the main version, a new item, and the episode's watch state is lost (docs/spikes/04-strm-versions.md).
+    /// </summary>
+    public static string? Quality(int? width) => width switch
+    {
+        null or <= 0 => null,
+        >= 3200 => "4K",
+        >= 1700 => "Full HD",
+        >= 1100 => "HD",
+        _ => "SD",
+    };
 
     /// <summary>Preference of an id provider inside a key: lower is better.</summary>
     private static int Rank(string key) =>

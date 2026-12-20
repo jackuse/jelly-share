@@ -47,4 +47,22 @@ public sealed class ProbePlanTests
     [InlineData("not a play url", null)]
     public void Key_is_read_from_the_strm_url(string url, string? key) =>
         Assert.Equal(key, ProbePlan.KeyOf(url));
+
+    private static string VersionUrl(string key, string member, string item) =>
+        new PlayLinks("http://localhost:8096", "sec").Version(key, new TitleVersion(new Copy(member, item), "src 1", "x", "x.strm")) + "\n";
+
+    [Fact]
+    public void A_version_waits_while_its_own_owner_is_offline_even_if_another_copy_is_reachable() =>
+        Assert.False(ProbePlan.HasReachableCopy(VersionUrl("movie-tmdb-2", "lea", "l2"), Index, State(MemberStatus.Reachable, MemberStatus.Offline)));
+
+    [Fact]
+    public void A_version_is_probed_when_its_owner_is_reachable() =>
+        Assert.True(ProbePlan.HasReachableCopy(VersionUrl("movie-tmdb-2", "lea", "l2"), Index, State(MemberStatus.Offline, MemberStatus.Reachable)));
+
+    [Fact]
+    public void The_chosen_version_is_read_back_from_its_play_url()
+    {
+        Assert.Equal(new VersionChoice("lea", "l2", "src 1"), ProbePlan.ChoiceOf(VersionUrl("movie-tmdb-2", "lea", "l2")));
+        Assert.Null(ProbePlan.ChoiceOf(Url("movie-tmdb-2")));
+    }
 }

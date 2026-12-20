@@ -37,7 +37,7 @@ public sealed class CircleSyncScaleTests(ITestOutputHelper output) : IDisposable
                 member + "-s" + s + "e" + e)));
 
     [Fact]
-    public async Task Ten_thousand_titles_sync_in_seconds_and_a_second_sync_is_a_no_op()
+    public async Task Ten_thousand_titles_sync_in_seconds_and_a_sync_after_the_versions_pass_is_a_no_op()
     {
         // Paul: movies 0-5999 + 150 shows; Lea: movies 3000-8999 + 100 shows (half overlap) => 9000 movies, 3000 episodes.
         var answers = new Dictionary<string, CatalogResult>
@@ -52,11 +52,16 @@ public sealed class CircleSyncScaleTests(ITestOutputHelper output) : IDisposable
         var first = await sync.RunAsync([], members, CancellationToken.None);
         var firstTime = watch.Elapsed;
         watch.Restart();
+        var versions = await sync.RunAsync([], members, CancellationToken.None); // the titles both have get their versions
+        var versionsTime = watch.Elapsed;
+        watch.Restart();
         var second = await sync.RunAsync([], members, CancellationToken.None);
         var secondTime = watch.Elapsed;
-        output.WriteLine($"first Sync: {first.RemoteTitles} Remote titles in {firstTime.TotalSeconds:F2} s; second Sync: {secondTime.TotalSeconds:F2} s");
+        output.WriteLine($"first Sync: {first.RemoteTitles} Remote titles in {firstTime.TotalSeconds:F2} s; versions pass: {versionsTime.TotalSeconds:F2} s; then: {secondTime.TotalSeconds:F2} s");
 
         Assert.Equal(9000 + 3000, first.RemoteTitles);
+        Assert.Equal(2 * (3000 + 100 * 20), first.VersionsWithheld); // overlap: 3000 movies and 100 shows, two Copies each
+        Assert.True(versions.Changed);
         Assert.False(second.Changed);
         Assert.True(firstTime < TimeSpan.FromSeconds(60), $"first Sync took {firstTime}");
         Assert.True(secondTime < TimeSpan.FromSeconds(30), $"second Sync took {secondTime}");

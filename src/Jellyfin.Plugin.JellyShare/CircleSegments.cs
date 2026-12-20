@@ -44,8 +44,15 @@ public sealed class CircleSegmentProvider : IMediaSegmentProvider
     public async Task<IReadOnlyList<MediaSegmentDto>> GetMediaSegments(MediaSegmentGenerationRequest request, CancellationToken cancellationToken)
     {
         var existing = request.ExistingSegments?.ToList() ?? [];
-        if (Plugin.Instance is not { } plugin || _library.GetItemById(request.ItemId) is not { Path: { } path } || !File.Exists(path)
-            || ProbePlan.KeyOf(await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(false)) is not { } key)
+        if (Plugin.Instance is not { } plugin || _library.GetItemById(request.ItemId) is not { Path: { } path } || !File.Exists(path))
+        {
+            return existing;
+        }
+
+        // A version's .strm (PlayLinks.Version) is an alternate of the title's item, which clients ask for markers:
+        // asking its owner too would only double the calls.
+        var url = await File.ReadAllTextAsync(path, cancellationToken).ConfigureAwait(false);
+        if (ProbePlan.KeyOf(url) is not { } key || ProbePlan.ChoiceOf(url) is not null)
         {
             return existing;
         }

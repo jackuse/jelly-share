@@ -322,14 +322,41 @@ for _ in range(30):
         break
 check(status == 202 and after["LastSync"] != before, f"Sync now runs a Sync ({status}, {before} -> {after['LastSync']})")
 
+# ---- Add-a-Member wizard: the friend's Circle account made here, and the address check --------
+libs = call(A, "GET", "/JellyShare/Wizard/Libraries", token=ta)
+check([l["Name"] for l in libs] == ["My movies"], f"the wizard offers A's own libraries, never the Circle ones ({[l['Name'] for l in libs]})")
+made = call(A, "POST", "/JellyShare/Wizard/CircleAccount", {"Friend": "Dave Été", "LibraryIds": [libs[0]["Id"]], "BitrateCapMbps": 4}, token=ta)
+dave = next((u for u in call(A, "GET", "/Users", token=ta) if u["Name"] == "circle-dave-ete"), None)
+pol = (dave or {}).get("Policy", {})
+check(made["UserName"] == "circle-dave-ete" and dave is not None and not pol.get("IsAdministrator") and not pol.get("EnableAllFolders")
+      and pol.get("EnabledFolders") == [libs[0]["Id"]] and pol.get("RemoteClientBitrateLimit") == 4_000_000
+      and not pol.get("EnableContentDownloading") and not pol.get("EnableContentDeletion") and pol.get("EnableRemoteAccess"),
+      f"the wizard makes a restricted Circle account with the chosen library and cap ({made['UserName']}, {pol.get('EnabledFolders')}, {pol.get('RemoteClientBitrateLimit')})")
+dtok = call(A, "POST", "/Users/AuthenticateByName", {"Username": "circle-dave-ete", "Pw": made["Password"]})["AccessToken"]
+seen = call(A, "GET", f"/Items?userId={dave['Id']}&recursive=true&includeItemTypes=Movie&fields=Path", token=dtok)["Items"]
+check(seen and not any("/circle/" in (i.get("Path") or "") for i in seen), f"the friend logs in with the password shown and sees no Circle title ({len(seen)} movies)")
+status, _, _ = call(A, "POST", "/JellyShare/Wizard/CircleAccount", {"Friend": "Dave Été", "LibraryIds": [libs[0]["Id"]], "BitrateCapMbps": 0}, token=ta, raw=True)
+check(status == 409, f"the wizard refuses to make the same account twice ({status})")
+call(A, "DELETE", f"/Users/{dave['Id']}", token=ta, raw=True)
+found = call(A, "POST", "/JellyShare/Wizard/Probe", {"BaseUrl": "http://jelly-b:8096"}, token=ta)
+check(found["Answers"] and found["Version"], f"the address check finds B's Jellyfin ({found})")
+none = call(A, "POST", "/JellyShare/Wizard/Probe", {"BaseUrl": "http://jelly-nowhere:8096"}, token=ta)
+check(not none["Answers"] and none["Reason"], f"the address check says why nothing answers ({none})")
+
 # ---- Two owners: deduplication, fallback when one is offline, removing a Member --------------
 from setup import C
 def loopback(key, port=8096):
     """Fetches the first bytes of a Play URL from inside A, as A's own media pipeline does."""
+    return loopback_url(f"http://localhost:{port}/JellyShare/Play/{key}?s={SECRET}")
+def loopback_url(url):
     out = subprocess.run(["podman", "exec", "jelly-a", "sh", "-c",
-                          f"curl -s -m 60 -r 0-3 -o /tmp/js.bin -w '%{{http_code}}' 'http://localhost:{port}/JellyShare/Play/{key}?s={SECRET}'; echo; od -An -tx1 -N4 /tmp/js.bin"],
+                          f"curl -s -m 60 -r 0-3 -o /tmp/js.bin -w '%{{http_code}}' '{url}'; echo; od -An -tx1 -N4 /tmp/js.bin"],
                          capture_output=True, text=True).stdout.split("\n")
     return int(out[0] or 0), "".join(out[1].split()) if len(out) > 1 else ""
+def version_strm(prefix):
+    """The .strm of the version whose file name starts with prefix, and the Play URL it holds."""
+    path = next(p for p in strm_list() if os.path.basename(p).startswith(prefix))
+    return os.path.basename(path), open(os.path.join(data, path)).read().strip()
 def index():
     return json.load(open(os.path.join(data, "plugins/Jellyfin.Plugin.JellyShare/index.json")))
 def member(name):
@@ -375,6 +402,20 @@ check(names.count("Big Buck Bunny (2008) [tmdbid-10378].strm") == 1, "a title tw
 check("Cosmos Laundromat (2015) [tmdbid-358332].strm" in names, "carol's own title is listed")
 check(sorted(c["Member"] for c in index()["movie-tmdb-10378"]) == ["bob", "carol"], f"both owners are kept as Copies ({index()['movie-tmdb-10378']})")
 check((member("carol") or {}).get("Status") == "Reachable", "carol shows online")
+# Choosing a version: next to the automatic .strm, one .strm per owner's file, which Jellyfin lists as versions.
+bbb = sorted(n for n in names if n.startswith("Big Buck Bunny (2008) [tmdbid-10378] - "))
+check(len(bbb) == 2 and bbb[0].startswith("Big Buck Bunny (2008) [tmdbid-10378] - bob") and bbb[1].startswith("Big Buck Bunny (2008) [tmdbid-10378] - carol"),
+      f"a title two owners have gets one version per owner ({bbb})")
+listed_circle_items()
+item = next(i for i in call(A, "GET", "/Items?recursive=true&includeItemTypes=Movie&fields=MediaSources,Path", token=ta)["Items"]
+            if (i.get("Path") or "").endswith("Big Buck Bunny (2008) [tmdbid-10378].strm"))
+sources = [m.get("Name") for m in item.get("MediaSources", [])]
+check(len(sources) == 3 and sources[0] == "Big Buck Bunny (2008) [tmdbid-10378]" and any(n.startswith("bob") for n in sources) and any(n.startswith("carol") for n in sources),
+      f"A's Big Buck Bunny is one item offering the automatic choice first, then each owner's version ({sources})")
+_, carol_url = version_strm("Big Buck Bunny (2008) [tmdbid-10378] - carol")
+_, bob_url = version_strm("Big Buck Bunny (2008) [tmdbid-10378] - bob")
+code, head = loopback_url(carol_url)
+check(code in (200, 206) and head == "1a45dfa3", f"carol's version plays ({code}, {head})")
 
 subprocess.run(["podman", "stop", "-t", "2", "jelly-b"], check=True, capture_output=True)
 try:
@@ -384,6 +425,8 @@ try:
     check("Elephants Dream (2006) [tmdbid-9761].strm" in names, "an offline owner's titles stay listed")
     code, head = loopback("movie-tmdb-10378")
     check(code in (200, 206) and head == "1a45dfa3", f"with bob offline, Big Buck Bunny plays from carol ({code}, {head})")
+    code, _ = loopback_url(bob_url)
+    check(code == 503, f"bob's version, chosen on purpose, gives a 503 while bob is offline instead of playing carol's ({code})")
     code, _ = loopback("movie-tmdb-9761")
     check(code == 503, f"a title only bob has gives a clear 503 while bob is offline ({code})")
     check(call(A, "POST", "/JellyShare/Members/bob/Check", token=ta)["Status"] == "Offline", "Check now sees bob offline")

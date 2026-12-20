@@ -170,4 +170,28 @@ public class MemberClientStreamTests
         var unavailable = Assert.IsType<CopyOpen.Unavailable>(await Open(new Owner(0, true, streamStatus: HttpStatusCode.InternalServerError)));
         Assert.Equal(MemberStatus.Offline, unavailable.Status);
     }
+
+    [Fact]
+    public async Task A_chosen_version_is_asked_for_and_streamed_even_when_another_fits_better()
+    {
+        var owner = new Owner(cap: 2_000_000, directOk: false, sources: """
+            [{"Id":"ms360","SupportsDirectStream":true,"SupportsDirectPlay":true},
+             {"Id":"ms4k","SupportsDirectStream":false,"SupportsDirectPlay":false,"TranscodingUrl":"/videos/i1/master.m3u8?MediaSourceId=ms4k"}]
+            """);
+
+        var hls = await new MemberClient(new HttpClient(owner), "dev").OpenAsync(Paul, "i1", null, CancellationToken.None, mediaSourceId: "ms4k");
+
+        Assert.IsType<CopyOpen.Hls>(hls);
+        Assert.Contains("\"MediaSourceId\":\"ms4k\"", owner.Bodies[1], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_chosen_version_the_owner_no_longer_has_is_unavailable()
+    {
+        var owner = new Owner(cap: 0, directOk: true);
+
+        var open = await new MemberClient(new HttpClient(owner), "dev").OpenAsync(Paul, "i1", null, CancellationToken.None, mediaSourceId: "gone");
+
+        Assert.IsType<CopyOpen.Unavailable>(open);
+    }
 }

@@ -170,4 +170,53 @@ public class CirclePlannerTests
 
         Assert.Equal("movies/Blade Runner 2049 (2017) [tmdbid-335984]/Blade Runner 2049 (2017) [tmdbid-335984].strm", Assert.Single(plan).RelativePath);
     }
+
+    private static CatalogEntry WithSources(Title t, string id, params (string Id, int? Width)[] sources) =>
+        new(t, id, Sources: sources.Select(x => new SourceFile(x.Id, x.Width)).ToList());
+
+    [Fact]
+    public void A_title_with_a_single_playable_file_has_no_versions()
+    {
+        var plan = CirclePlanner.Plan([], [new MemberCatalog("paul", [WithSources(Movie("Dune", 2021, ("Tmdb", "438631")), "p1", ("p1", 1920))])]);
+
+        Assert.Empty(Assert.Single(plan).Versions);
+    }
+
+    [Fact]
+    public void Copies_at_two_members_become_versions_labelled_with_member_and_quality()
+    {
+        var dune = Movie("Dune", 2021, ("Tmdb", "438631"));
+        var plan = CirclePlanner.Plan([], [
+            new MemberCatalog("paul", [WithSources(dune, "p1", ("p1", 1920))]),
+            new MemberCatalog("lea", [WithSources(dune, "l1", ("l1", 3840))]),
+        ]);
+
+        var title = Assert.Single(plan);
+        Assert.Equal(
+            [new TitleVersion(new Copy("lea", "l1"), "l1", "lea 4K", "movies/Dune (2021) [tmdbid-438631]/Dune (2021) [tmdbid-438631] - lea 4K.strm"),
+             new TitleVersion(new Copy("paul", "p1"), "p1", "paul Full HD", "movies/Dune (2021) [tmdbid-438631]/Dune (2021) [tmdbid-438631] - paul Full HD.strm")],
+            title.Versions);
+    }
+
+    [Fact]
+    public void Several_files_at_one_member_are_versions_and_labels_stay_unique()
+    {
+        var plan = CirclePlanner.Plan([], [new MemberCatalog("paul", [WithSources(
+            Ep("Silo", 2023, 1, 2, ("Tvdb", "403245")), "p1", ("a", 1280), ("b", 1280), ("c", 640), ("d", null))])]);
+
+        Assert.Equal(["paul HD", "paul HD 2", "paul SD", "paul"], Assert.Single(plan).Versions.Select(v => v.Label));
+        Assert.Equal("shows/Silo (2023) [tvdbid-403245]/Season 01/Silo S01E02 - paul HD 2.strm", plan[0].Versions[1].RelativePath);
+    }
+
+    [Theory]
+    [InlineData(3840, "4K")]
+    [InlineData(1920, "Full HD")]
+    [InlineData(1280, "HD")]
+    [InlineData(720, "SD")]
+    public void Labels_never_carry_a_resolution_like_1080p_which_makes_jellyfin_promote_that_version(int width, string quality)
+    {
+        // Jellyfin 12.4 makes an episode version whose name holds "1080p" the main one: a new item, watch state lost.
+        Assert.Equal(quality, CirclePlanner.Quality(width));
+        Assert.DoesNotMatch(@"\d{3,4}p", CirclePlanner.Quality(width));
+    }
 }

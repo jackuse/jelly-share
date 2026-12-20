@@ -43,6 +43,8 @@ Updates then show up in the catalog like any other plugin.
 
 ## 2. Give each friend a Circle account (owner side)
 
+If Jelly Share is installed on your server, its **Add a Member** wizard makes this account for you (step 1 of section 3) and shows the password to send. The rest of this section is for a server without the plugin, or to change the account later.
+
 For every other Member, create a restricted user on your server in **Dashboard → Users → +**:
 
 - **Name**: for example `circle-paul`. Not an administrator.
@@ -67,19 +69,20 @@ Open **Dashboard → Plugins → Jelly Share**. Like **Dashboard → Users**, th
 
 ![Jelly Share page: one card per Member, Sync now, and the playback address setting](images/page-list.png)
 
-Press **+** and enter, for each friend:
+Press **+**: a wizard walks you through adding one friend, checking each step before the next.
 
-- a **Member name** (any label);
-- their **Home server address** (their Tailscale address, with the port);
-- the **Circle account** user name and password they created for you.
+1. **Their account on your server.** Enter your friend's name, tick the libraries to share, and set the Circle bitrate cap. The plugin makes the restricted `circle-<name>` account described in section 2 (never with access to your Circle libraries) and shows its password once: send it to your friend with your server's Tailscale address. If you made the account yourself, press **I already made it**.
+2. **Tailscale.** Share your server with your friend on Tailscale and accept their share, then tick **Done**.
+3. **Their server.** Enter their Tailscale address, with the port. **Check the address** tells you whether a Jellyfin answers there, with its name and version, or why not.
+4. **Your account on their server.** Enter the Circle account they made for you. The plugin logs in, keeps a token (not the password), and reads their titles right away. **Sync now and finish** brings their titles into your Circle libraries.
 
-The plugin exchanges the password for a token and does not store the password.
+![Wizard, step 1 done: the Circle account made for Paul, to send him](images/page-add-account.png)
 
-![Add a Member form](images/page-add.png)
+![Wizard, step 4: logged in to the friend's server and their titles read](images/page-add-done.png)
 
 Click a card to see the Member's details: status and reason, titles shared, bitrate cap, when it was last reachable. **Check now** asks their server right away. **Change the address** takes their new address if their server moved (a new Tailscale name), without the password. **Log in again** takes a new password if they re-enabled or recreated your Circle account. **Remove from the Circle** removes them.
 
-![Detail of an offline Member, after Check now](images/page-detail.png)
+![Detail of a Member: online, and one of their titles not shared because it has no id](images/page-detail.png)
 
 ## 4. Run a Sync
 
@@ -112,7 +115,7 @@ If the owner's server is offline, the title stays listed. Playback then uses ano
 
 If a friend's server suddenly shares less than half the titles it shared before (a library being rebuilt, access unticked by mistake), the plugin keeps the previous list for one Sync and says why on the Member's card. The drop is applied at the next Sync if it is still there. When titles come back, they keep their watched state and favourites. The same goes when a friend renames a title or a series; if they re-identify it as another film (another TMDB id), it starts unwatched.
 
-When a friend has several versions of a title (4K and 1080p), the plugin plays the first one their server can send without transcoding under the bitrate cap they set for you.
+When a friend has several versions of a title (4K and 1080p), the plugin plays the first one their server can send without transcoding under the bitrate cap they set for you. To play another one, or another friend's copy, pick it in the title's version list.
 
 ## Removing a Member
 
@@ -130,4 +133,9 @@ Each Remote title is a `.strm` file holding an address of the plugin on your own
 - Over the owner's bitrate cap, a Remote title has one audio track (the owner's default) and no embedded subtitles. Under the cap, every track is there.
 - No trickplay thumbnails or chapter images on Remote titles. Intro and credits markers do come from the owner, if their server has them (for example with the Intro Skipper plugin): *Skip intro* then shows on your side too.
 - Parental ratings work as for your own titles. A Remote title with no rating is shown to everyone unless the user's *Block items with no rating* option is set.
+- Only movies and shows are shared. Music, books, live TV, extras (trailers, behind the scenes, theme songs) and the owner's collections are not.
+- A title must have a TMDB, IMDB or TVDB id (for an episode, on its series) on its owner's server to be shared. Titles without one are left out; the Member's card on the Jelly Share page counts them and names a few, so their owner can identify them.
+- Watch progress stays with the Remote title on your server. If you later add your own copy of the title, it starts unwatched.
+- By default, the first entry of a title's version list plays: the plugin tries the friends' copies in alphabetical order of their names and plays the first that answers, and on that server the first file it can send under the bitrate cap. When a title has several files in the Circle, the other entries (for example *paul 4K*, *lea Full HD*) play that friend's file only: if that friend is offline, the play fails instead of switching. External subtitle files and intro and credits markers are those of the first entry; the other entries have only the subtitles inside their file.
+- A friend can't limit how many of their titles you play at once: only the bitrate cap protects their upload.
 - Tested on the web client. Android TV and mobile clients are not checked yet.

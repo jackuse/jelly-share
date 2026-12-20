@@ -46,12 +46,18 @@ public abstract record CopyOpen
 /// <summary>Opens a Copy's stream on its owner's Home server. Production: <see cref="MemberClient"/>.</summary>
 public interface ICopyStreams
 {
-    /// <summary>Never throws for anything the owner's server does; only for cancellation.</summary>
-    Task<CopyOpen> OpenAsync(Member member, string itemId, string? range, CancellationToken ct);
+    /// <summary>
+    /// Never throws for anything the owner's server does; only for cancellation. With a media source id, plays that file
+    /// of the item; otherwise the first the owner can send as is.
+    /// </summary>
+    Task<CopyOpen> OpenAsync(Member member, string itemId, string? range, CancellationToken ct, string? mediaSourceId = null);
 
     /// <summary>Opens a path on the owner's server (an HLS segment), adding the Circle account token server-side.</summary>
     Task<CopyOpen> OpenPathAsync(Member member, string path, string? range, CancellationToken ct);
 }
+
+/// <summary>A version the viewer picked in Jellyfin's version list: one Member's Copy, and one of its files.</summary>
+public sealed record VersionChoice(string Member, string ItemId, string SourceId);
 
 /// <summary>What pressing play on a Remote title gave.</summary>
 public abstract record PlaybackOutcome
@@ -90,11 +96,26 @@ public sealed class CirclePlayback
         _links = links;
     }
 
-    public async Task<PlaybackOutcome> OpenAsync(string key, IEnumerable<Member> members, string? range, CancellationToken ct)
+    /// <summary>
+    /// Plays a title: its Copies in order with fallback, or, for a chosen version, that Copy and file only, since another
+    /// file is not what the viewer picked. A chosen Copy must be one of the title's, so the URL opens nothing else.
+    /// </summary>
+    public async Task<PlaybackOutcome> OpenAsync(string key, IEnumerable<Member> members, string? range, CancellationToken ct, VersionChoice? choice = null)
     {
         if (!_index.TryGetValue(key, out var copies))
         {
             return new PlaybackOutcome.UnknownTitle();
+        }
+
+        if (choice is not null)
+        {
+            var chosen = copies.FirstOrDefault(c => string.Equals(c.Member, choice.Member, StringComparison.OrdinalIgnoreCase) && c.ItemId == choice.ItemId);
+            if (chosen is null)
+            {
+                return new PlaybackOutcome.UnknownTitle();
+            }
+
+            copies = [chosen];
         }
 
         var byName = members.ToDictionary(m => m.Name, StringComparer.OrdinalIgnoreCase);
@@ -106,7 +127,7 @@ public sealed class CirclePlayback
                 continue; // the Member left the Circle since the last Sync
             }
 
-            switch (await _streams.OpenAsync(member, copy.ItemId, range, ct).ConfigureAwait(false))
+            switch (await _streams.OpenAsync(member, copy.ItemId, range, ct, choice?.SourceId).ConfigureAwait(false))
             {
                 case CopyOpen.Opened opened:
                     return new PlaybackOutcome.Playing(opened.Stream, copy);

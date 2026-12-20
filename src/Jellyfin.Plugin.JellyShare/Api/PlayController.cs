@@ -31,7 +31,12 @@ public class PlayController : ControllerBase
 
     [HttpGet("{key}")]
     [HttpHead("{key}")]
-    public async Task Play(string key, CancellationToken ct)
+    public async Task Play(
+        string key,
+        [FromQuery(Name = "c")] string? member,
+        [FromQuery(Name = "i")] string? itemId,
+        [FromQuery(Name = "v")] string? sourceId,
+        CancellationToken ct)
     {
         if (!IsThisServer())
         {
@@ -44,7 +49,9 @@ public class PlayController : ControllerBase
         var client = new MemberClient(_http.CreateClient(), config.DeviceId);
         var members = config.Members.Select(m => new Member(m.Name, new Uri(m.BaseUrl.EndsWith('/') ? m.BaseUrl : m.BaseUrl + "/"), m.Token));
         var playback = new CirclePlayback(client, CopyIndex.Load(plugin.DataFolderPath), plugin.PlayUrls(_server));
-        await WriteAsync(key, await playback.OpenAsync(key, members, Range, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+        // A version's .strm names one Member's file (PlayLinks.Version); the title's own .strm leaves the choice to us.
+        var choice = member is { Length: > 0 } && itemId is { Length: > 0 } && sourceId is { Length: > 0 } ? new VersionChoice(member, itemId, sourceId) : null;
+        await WriteAsync(key, await playback.OpenAsync(key, members, Range, ct, choice).ConfigureAwait(false), ct).ConfigureAwait(false);
     }
 
     /// <summary>One segment of an over-cap HLS playlist, relayed from the Copy's owner (ADR 0005).</summary>

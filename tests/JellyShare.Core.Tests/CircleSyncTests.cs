@@ -360,4 +360,86 @@ public sealed class CircleSyncTests : IDisposable
 
         Assert.False((await Run(Paul)).Changed);
     }
+
+    [Fact]
+    public async Task Titles_without_an_id_are_counted_and_named_on_the_member_state()
+    {
+        var noIds = new Dictionary<string, string>();
+        var homeVideo = new CatalogEntry(new Title(TitleKind.Movie, "Holiday", 2019, noIds), "p2");
+        var unknownShow = new CatalogEntry(new Title(TitleKind.Episode, "ep", null, noIds, "Home videos", null, noIds, 1, 3), "p3");
+        _source.Answers["paul"] = new CatalogResult.Read([Movie("Dune", "693134", "p1"), homeVideo, unknownShow]);
+
+        await Run(Paul);
+
+        var state = StateOf("paul");
+        Assert.Equal(3, state.Titles);
+        Assert.Equal(2, state.Unidentified);
+        Assert.Equal(["Holiday (2019)", "Home videos S01E03"], state.UnidentifiedNames);
+    }
+
+    [Fact]
+    public async Task At_most_twenty_unidentified_titles_are_named()
+    {
+        var noIds = new Dictionary<string, string>();
+        _source.Answers["paul"] = new CatalogResult.Read(Enumerable.Range(1, 25)
+            .Select(i => new CatalogEntry(new Title(TitleKind.Movie, $"Clip {i:00}", null, noIds), $"p{i}")).ToList());
+
+        await Run(Paul);
+
+        var state = StateOf("paul");
+        Assert.Equal(25, state.Unidentified);
+        Assert.Equal(20, state.UnidentifiedNames!.Count);
+        Assert.Equal("Clip 01", state.UnidentifiedNames[0]);
+    }
+
+    [Fact]
+    public async Task Each_version_gets_its_own_strm_playing_that_member_and_file_next_to_the_automatic_one()
+    {
+        var dune = new Title(TitleKind.Movie, "Dune", 2024, new Dictionary<string, string> { ["Tmdb"] = "693134" });
+        _source.Answers["paul"] = new CatalogResult.Read([new CatalogEntry(dune, "p1", Sources: [new SourceFile("p1", 1920)])]);
+        _source.Answers["lea"] = new CatalogResult.Read([new CatalogEntry(dune, "l1", Sources: [new SourceFile("l1", 3840)])]);
+
+        await Run(Paul, Lea);
+        await Run(Paul, Lea);
+
+        Assert.Equal(
+            ["movies/Dune (2024) [tmdbid-693134]/Dune (2024) [tmdbid-693134] - lea 4K.strm",
+             "movies/Dune (2024) [tmdbid-693134]/Dune (2024) [tmdbid-693134] - paul Full HD.strm",
+             "movies/Dune (2024) [tmdbid-693134]/Dune (2024) [tmdbid-693134].strm"],
+            Strms());
+        Assert.Equal("http://localhost:8096/JellyShare/Play/movie-tmdb-693134?s=sec\n", File.ReadAllText(Path.Combine(_dir, "circle", Strms()[2])));
+        Assert.Equal("http://localhost:8096/JellyShare/Play/movie-tmdb-693134?c=paul&i=p1&v=p1&s=sec\n", File.ReadAllText(Path.Combine(_dir, "circle", Strms()[1])));
+    }
+
+    [Fact]
+    public async Task Versions_of_a_title_new_on_disk_wait_for_a_second_pass_after_the_scan()
+    {
+        // In one scan Jellyfin gives a renamed title's watch state to whichever new item it meets first, often a version
+        // (measured on 12.4): the title's own .strm must be scanned alone first.
+        var dune = new Title(TitleKind.Movie, "Dune", 2024, new Dictionary<string, string> { ["Tmdb"] = "693134" });
+        _source.Answers["paul"] = new CatalogResult.Read([new CatalogEntry(dune, "p1", Sources: [new SourceFile("p1", 1920), new SourceFile("p2", 3840)])]);
+
+        var first = await Run(Paul);
+
+        Assert.Equal(["movies/Dune (2024) [tmdbid-693134]/Dune (2024) [tmdbid-693134].strm"], Strms());
+        Assert.Equal(2, first.VersionsWithheld);
+
+        var second = await Run(Paul);
+
+        Assert.Equal(3, Strms().Length);
+        Assert.Equal(0, second.VersionsWithheld);
+        Assert.True(second.Changed);
+    }
+
+    [Fact]
+    public async Task An_unidentified_title_named_after_its_folder_shows_its_year_once()
+    {
+        // Before fetching metadata, Jellyfin names an item after its folder, year and tags included.
+        var noIds = new Dictionary<string, string>();
+        _source.Answers["paul"] = new CatalogResult.Read([new CatalogEntry(new Title(TitleKind.Movie, "Big Test Movie (2024) [imdbid-]", 2024, noIds), "p1")]);
+
+        await Run(Paul);
+
+        Assert.Equal(["Big Test Movie (2024)"], StateOf("paul").UnidentifiedNames);
+    }
 }

@@ -27,6 +27,10 @@ public sealed class PlayLinks
 
     public string Title(string key) => $"{_base}/{key}?{SecretParameter}={Uri.EscapeDataString(_secret)}";
 
+    /// <summary>The Play URL of one version of a title: that Member's Copy and that file, with no fallback.</summary>
+    public string Version(string key, TitleVersion v) =>
+        $"{_base}/{key}?c={Uri.EscapeDataString(v.Copy.Member)}&i={Uri.EscapeDataString(v.Copy.ItemId)}&v={Uri.EscapeDataString(v.SourceId)}&{SecretParameter}={Uri.EscapeDataString(_secret)}";
+
     public string Segment(string key, string fileName, string member, string path) =>
         $"{_base}/{key}/segment/{fileName}?m={Uri.EscapeDataString(member)}&p={Uri.EscapeDataString(path)}&{SecretParameter}={Uri.EscapeDataString(_secret)}";
 

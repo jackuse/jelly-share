@@ -30,7 +30,9 @@ public class MembersController : ControllerBase
         string? Reason = null,
         int? Titles = null,
         long? BitrateCap = null,
-        DateTimeOffset? LastReachable = null);
+        DateTimeOffset? LastReachable = null,
+        int Unidentified = 0,
+        IReadOnlyList<string>? UnidentifiedNames = null);
 
     /// <summary>Result of asking a Member for their Catalog right now.</summary>
     public sealed record CheckView(string Status, string? Reason, int? Titles, long? BitrateCap);
@@ -64,7 +66,7 @@ public class MembersController : ControllerBase
     }
 
     private static MemberView View(MemberConfig m, MemberState? s) =>
-        new(m.Name, m.BaseUrl, m.UserName, s?.Status.ToString(), s?.Reason, s?.Titles, s?.BitrateCap, s?.LastReachable);
+        new(m.Name, m.BaseUrl, m.UserName, s?.Status.ToString(), s?.Reason, s?.Titles, s?.BitrateCap, s?.LastReachable, s?.Unidentified ?? 0, s?.UnidentifiedNames);
 
     /// <summary>
     /// Logs in with the Circle account the Member created for us, and keeps only the token. Adding a Member who is

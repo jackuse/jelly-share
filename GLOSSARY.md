@@ -33,8 +33,12 @@ One pass in which a **Home server** reads the other **Members**' **Catalogs** an
 _Avoid_: Import, scan, federation
 
 **Copy**:
-One file of a given title on one **Home server**. When several **Copies** exist, the **Member**'s own **Copy** always comes first.
-_Avoid_: Version, source, instance
+A given title on one **Home server**: one item there, which can hold several files (a 4K and a 1080p file). When several **Copies** exist, the **Member**'s own **Copy** always comes first.
+_Avoid_: Source, instance
+
+**Version**:
+One file of one **Copy**, offered in the version list of a **Remote title** when the **Circle** holds more than one file of that title. The first entry of the list is not a Version: it lets the **Home server** choose, with fallback; a Version plays its file only.
+_Avoid_: Copy (a Copy can hold several Versions), media source (Jellyfin's internal word)
 
 **Excluded library**:
 A Jellyfin library that its owner keeps out of their **Catalog**. Every library that is not excluded is shared with the whole **Circle**.
