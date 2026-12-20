@@ -22,14 +22,23 @@ ta, _ = login(A, "admin"); tc, _ = login(C, "admin")
 # ---- Owner side: C shares two Playback libraries with A's Circle account ---------------------------
 pb_movies = library(C, tc, "Playback movies", "movies", "/media/playback/movies")
 pb_shows = library(C, tc, "Playback shows", "tvshows", "/media/playback/shows")
-call(C, "POST", "/Library/Refresh", token=tc)
 circle_c = user(C, tc, "circle-a", [pb_movies, pb_shows])
 ctok, _ = login(C, "circle-a")
+# Wait for the titles themselves, not for a count. Each library added above cancels the running scan and queues
+# another; on Jellyfin unstable (build 2026121421) that queued scan can be lost, leaving the Playback libraries
+# empty. So ask for a scan again whenever none is running and a title is still missing.
+EXPECTED = {(None, None), (0, 1), (1, 1), (1, 3)}  # the movie, the special, S01E01-E02, S01E03
+scan = next(t for t in call(C, "GET", "/ScheduledTasks", token=tc) if t["Key"] == "RefreshLibrary")
 for _ in range(150):
     seen = call(C, "GET", f"/Items?userId={circle_c}&recursive=true&includeItemTypes=Movie,Episode&fields=ProviderIds", token=ctok)["Items"]
-    if len(seen) >= 4 and all(i.get("ProviderIds", {}).get("Tmdb") or i.get("SeriesId") for i in seen):
+    if {(i.get("ParentIndexNumber"), i.get("IndexNumber")) for i in seen} >= EXPECTED \
+            and all(i.get("ProviderIds", {}).get("Tmdb") or i.get("SeriesId") for i in seen):
         break
+    if call(C, "GET", f"/ScheduledTasks/{scan['Id']}", token=tc)["State"] == "Idle":
+        call(C, "POST", "/Library/Refresh", token=tc, raw=True)
     time.sleep(2)
+else:
+    sys.exit(f"C's Circle account never listed the Playback titles: {[(i['Name'], i.get('ParentIndexNumber'), i.get('IndexNumber')) for i in seen]}")
 
 # ---- Owner side: an intro marker on episode 3, before A can ask for it ------------------------------------
 e3_c = next(i for i in seen if i.get("ParentIndexNumber") == 1 and i.get("IndexNumber") == 3)

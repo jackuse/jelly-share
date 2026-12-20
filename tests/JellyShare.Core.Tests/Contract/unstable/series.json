@@ -1,0 +1,31 @@
+{
+ "Items": [
+  {
+   "AirDays": [],
+   "ChannelId": null,
+   "CommunityRating": 8.384,
+   "EndDate": "2025-03-20T00:00:00.0000000Z",
+   "Id": "dc861d6eeeeb649a0c52877918f7f907",
+   "ImageBlurHashes": {},
+   "IsFolder": true,
+   "LocationType": "FileSystem",
+   "MediaType": "Unknown",
+   "Name": "Severance",
+   "OfficialRating": "TV-MA",
+   "OriginalLanguage": "en",
+   "PremiereDate": "2022-02-17T00:00:00.0000000Z",
+   "ProductionYear": 2022,
+   "ProviderIds": {
+    "Imdb": "tt11280740",
+    "Tmdb": "95396",
+    "Tvdb": "371980"
+   },
+   "RunTimeTicks": 0,
+   "ServerId": "8f876919e37d44f7b6ec91fbc4a3c2ec",
+   "Status": "Continuing",
+   "Type": "Series"
+  }
+ ],
+ "StartIndex": 0,
+ "TotalRecordCount": 1
+}
