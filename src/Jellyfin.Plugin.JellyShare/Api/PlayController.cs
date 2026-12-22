@@ -1,6 +1,5 @@
 using System.Net;
 using JellyShare.Core;
-using MediaBrowser.Controller.Configuration;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -18,14 +17,12 @@ namespace Jellyfin.Plugin.JellyShare.Api;
 [AllowAnonymous]
 public class PlayController : ControllerBase
 {
-    private readonly IHttpClientFactory _http;
-    private readonly IServerConfigurationManager _server;
+    private readonly CircleContext _circle;
     private readonly ILogger<PlayController> _log;
 
-    public PlayController(IHttpClientFactory http, IServerConfigurationManager server, ILogger<PlayController> log)
+    public PlayController(CircleContext circle, ILogger<PlayController> log)
     {
-        _http = http;
-        _server = server;
+        _circle = circle;
         _log = log;
     }
 
@@ -44,14 +41,9 @@ public class PlayController : ControllerBase
             return;
         }
 
-        var plugin = Plugin.Instance!;
-        var config = plugin.Configuration;
-        var client = new MemberClient(_http.CreateClient(), config.DeviceId);
-        var members = config.Members.Select(m => new Member(m.Name, new Uri(m.BaseUrl.EndsWith('/') ? m.BaseUrl : m.BaseUrl + "/"), m.Token));
-        var playback = new CirclePlayback(client, CopyIndex.Load(plugin.DataFolderPath), plugin.PlayUrls(_server));
         // A version's .strm names one Member's file (PlayLinks.Version); the title's own .strm leaves the choice to us.
         var choice = member is { Length: > 0 } && itemId is { Length: > 0 } && sourceId is { Length: > 0 } ? new VersionChoice(member, itemId, sourceId) : null;
-        await WriteAsync(key, await playback.OpenAsync(key, members, Range, ct, choice).ConfigureAwait(false), ct).ConfigureAwait(false);
+        await WriteAsync(key, await Playback().OpenAsync(key, _circle.Members(), Range, ct, choice).ConfigureAwait(false), ct).ConfigureAwait(false);
     }
 
     /// <summary>One segment of an over-cap HLS playlist, relayed from the Copy's owner (ADR 0005).</summary>
@@ -64,12 +56,7 @@ public class PlayController : ControllerBase
             return;
         }
 
-        var plugin = Plugin.Instance!;
-        var config = plugin.Configuration;
-        var client = new MemberClient(_http.CreateClient(), config.DeviceId);
-        var members = config.Members.Select(m => new Member(m.Name, new Uri(m.BaseUrl.EndsWith('/') ? m.BaseUrl : m.BaseUrl + "/"), m.Token));
-        var playback = new CirclePlayback(client, CopyIndex.Load(plugin.DataFolderPath), plugin.PlayUrls(_server));
-        await WriteAsync(key, await playback.OpenSegmentAsync(key, member, path, members, Range, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+        await WriteAsync(key, await Playback().OpenSegmentAsync(key, member, path, _circle.Members(), Range, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -78,7 +65,9 @@ public class PlayController : ControllerBase
     /// </summary>
     private bool IsThisServer() =>
         HttpContext.Connection.RemoteIpAddress is { } ip && IPAddress.IsLoopback(ip)
-        && Plugin.Instance!.PlayUrls(_server).Accepts(Request.Query[PlayLinks.SecretParameter].ToString());
+        && _circle.PlayLinks().Accepts(Request.Query[PlayLinks.SecretParameter].ToString());
+
+    private CirclePlayback Playback() => new(_circle.Client(), _circle.Copies(), _circle.PlayLinks());
 
     private string? Range => Request.Headers.Range.ToString() is { Length: > 0 } r ? r : null;
 

@@ -15,6 +15,16 @@ public sealed class StrmFolderTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData("/data/circle/Movies/A (2020)/A (2020).strm", true)]
+    [InlineData("/data/circle", true)]
+    [InlineData("/data/circle/", true)]
+    [InlineData("/data/circle-old/Movies/A.strm", false)] // a neighbour folder whose name starts the same
+    [InlineData("/data/movies/A.mkv", false)]
+    [InlineData(null, false)]
+    public void A_path_is_inside_the_Circle_folder_only_under_it(string? path, bool inside) =>
+        Assert.Equal(inside, StrmFolder.IsInside("/data/circle", path));
+
     [Fact]
     public void Writes_adds_updates_and_removes_only_strm_files()
     {

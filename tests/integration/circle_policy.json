@@ -1,0 +1,37 @@
+{
+  "_comment": "Every field of the Jellyfin user policy of a Circle account the wizard makes. sync_check.py fails on a field that is missing here: a new Jellyfin permission to review (is it off? should the Circle account have it?), then add.",
+  "permissions": {
+    "IsAdministrator": false,
+    "IsHidden": true,
+    "IsDisabled": false,
+    "EnableAllChannels": false,
+    "EnableAllDevices": true,
+    "EnableAllFolders": false,
+    "EnableAudioPlaybackTranscoding": true,
+    "EnableCollectionManagement": false,
+    "EnableContentDeletion": false,
+    "EnableContentDownloading": false,
+    "EnableLiveTvAccess": false,
+    "EnableLiveTvManagement": false,
+    "EnableLyricManagement": false,
+    "EnableMediaConversion": false,
+    "EnableMediaPlayback": true,
+    "EnablePlaybackRemuxing": true,
+    "EnablePublicSharing": false,
+    "EnableRemoteAccess": true,
+    "EnableRemoteControlOfOtherUsers": false,
+    "EnableSharedDeviceControl": false,
+    "EnableSubtitleManagement": false,
+    "EnableSyncTranscoding": false,
+    "EnableUserPreferenceAccess": false,
+    "EnableVideoPlaybackTranscoding": true,
+    "ForceRemoteSourceTranscoding": false,
+    "SyncPlayAccess": "None"
+  },
+  "other_fields": [
+    "AccessSchedules", "AllowedTags", "AuthenticationProviderId", "BlockUnratedItems", "BlockedChannels",
+    "BlockedMediaFolders", "BlockedTags", "EnableContentDeletionFromFolders", "EnabledChannels", "EnabledDevices",
+    "EnabledFolders", "InvalidLoginAttemptCount", "LoginAttemptsBeforeLockout", "MaxActiveSessions",
+    "MaxParentalRating", "MaxParentalSubRating", "PasswordResetProviderId", "RemoteClientBitrateLimit"
+  ]
+}

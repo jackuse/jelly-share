@@ -332,6 +332,10 @@ check(made["UserName"] == "circle-dave-ete" and dave is not None and not pol.get
       and pol.get("EnabledFolders") == [libs[0]["Id"]] and pol.get("RemoteClientBitrateLimit") == 4_000_000
       and not pol.get("EnableContentDownloading") and not pol.get("EnableContentDeletion") and pol.get("EnableRemoteAccess"),
       f"the wizard makes a restricted Circle account with the chosen library and cap ({made['UserName']}, {pol.get('EnabledFolders')}, {pol.get('RemoteClientBitrateLimit')})")
+expected = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "circle_policy.json")))
+unknown = sorted(k for k in pol if k not in expected["permissions"] and k not in expected["other_fields"])
+wrong = sorted(f"{k}={pol.get(k)}" for k, v in expected["permissions"].items() if pol.get(k) != v)
+check(not unknown and not wrong, f"the Circle account has exactly the reviewed permissions (new fields to review in circle_policy.json: {unknown}; differing: {wrong})")
 dtok = call(A, "POST", "/Users/AuthenticateByName", {"Username": "circle-dave-ete", "Pw": made["Password"]})["AccessToken"]
 seen = call(A, "GET", f"/Items?userId={dave['Id']}&recursive=true&includeItemTypes=Movie&fields=Path", token=dtok)["Items"]
 check(seen and not any("/circle/" in (i.get("Path") or "") for i in seen), f"the friend logs in with the password shown and sees no Circle title ({len(seen)} movies)")

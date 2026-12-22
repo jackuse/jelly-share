@@ -12,20 +12,19 @@ namespace Jellyfin.Plugin.JellyShare;
 /// </summary>
 internal static class CircleCleanup
 {
-    public static int RemoveGone(ILibraryManager library, string circleRoot, ILogger log)
+    public static int RemoveGone(ILibraryManager library, CircleContext circle, ILogger log)
     {
-        if (!Directory.Exists(circleRoot))
+        if (!Directory.Exists(circle.CircleRoot))
         {
             return 0; // never wipe everything because the folder itself is missing
         }
 
-        var prefix = circleRoot.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
         var gone = library.GetItemList(new InternalItemsQuery
             {
                 IncludeItemTypes = [BaseItemKind.Movie, BaseItemKind.Episode, BaseItemKind.Season, BaseItemKind.Series],
                 Recursive = true,
             })
-            .Where(i => i.Path is { } p && p.StartsWith(prefix, StringComparison.Ordinal) && !File.Exists(p) && !Directory.Exists(p))
+            .Where(i => i.Path is { } p && circle.IsRemote(p) && p != circle.CircleRoot && !File.Exists(p) && !Directory.Exists(p))
             .OrderByDescending(i => i.Path!.Length) // episodes before their season, seasons before their series
             .ToList();
 

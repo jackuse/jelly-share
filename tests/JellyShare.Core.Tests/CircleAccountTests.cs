@@ -26,6 +26,69 @@ public class CircleAccountTests
         Assert.Matches("^[A-Za-z0-9]+$", a);
     }
 
+    /// <summary>Stands for Jellyfin's user policy: a new user starts with most permissions on.</summary>
+    private sealed class Policy
+    {
+        public bool IsAdministrator { get; set; }
+
+        public bool IsHidden { get; set; }
+
+        public bool EnableAllFolders { get; set; } = true;
+
+        public bool EnableRemoteAccess { get; set; } = true;
+
+        public bool EnableMediaPlayback { get; set; } = true;
+
+        public bool EnablePublicSharing { get; set; } = true;
+
+        /// <summary>A permission a later Jellyfin adds, on by default: the plugin has never heard of it.</summary>
+        public bool EnableSomethingNew { get; set; } = true;
+
+        public bool IsReadOnly => true;
+
+        public int RemoteClientBitrateLimit { get; set; } = 7;
+
+        public GroupAccess SyncPlayAccess { get; set; } = GroupAccess.CreateAndJoinGroups;
+    }
+
+    private enum GroupAccess
+    {
+        CreateAndJoinGroups,
+        JoinGroups,
+        None,
+    }
+
+    [Fact]
+    public void Restricting_turns_off_every_permission_but_the_granted_ones_even_unknown_ones()
+    {
+        var policy = new Policy();
+
+        CircleAccount.Restrict(policy);
+
+        Assert.False(policy.IsAdministrator);
+        Assert.True(policy.IsHidden);
+        Assert.False(policy.EnableAllFolders);
+        Assert.True(policy.EnableRemoteAccess);
+        Assert.True(policy.EnableMediaPlayback);
+        Assert.False(policy.EnablePublicSharing);
+        Assert.False(policy.EnableSomethingNew);
+        Assert.Equal(GroupAccess.None, policy.SyncPlayAccess);
+        Assert.Equal(7, policy.RemoteClientBitrateLimit); // not a permission switch: the caller sets it
+        Assert.Empty(CircleAccount.Deviations(policy));
+    }
+
+    [Fact]
+    public void Deviations_name_each_permission_that_differs_from_a_restricted_account()
+    {
+        var policy = new Policy();
+        CircleAccount.Restrict(policy);
+        policy.EnableSomethingNew = true;
+        policy.EnableRemoteAccess = false;
+        policy.SyncPlayAccess = GroupAccess.JoinGroups;
+
+        Assert.Equal(["EnableRemoteAccess off", "EnableSomethingNew on", "SyncPlayAccess JoinGroups"], CircleAccount.Deviations(policy));
+    }
+
     private sealed class Server(Func<HttpRequestMessage, HttpResponseMessage> answer) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) => Task.FromResult(answer(request));

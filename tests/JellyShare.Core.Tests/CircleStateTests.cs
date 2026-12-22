@@ -36,7 +36,7 @@ public sealed class CircleStateTests : IDisposable
 
     private Task Run(params Member[] members) =>
         new CircleSync(new Source(_answers), Path.Combine(_dir, "circle"), Data, new PlayLinks("http://localhost:8096", "sec"), () => _now)
-            .RunAsync([], members, CancellationToken.None);
+            .WriteAsync([], members, CancellationToken.None);
 
     [Fact]
     public void No_sync_yet_gives_an_empty_state()

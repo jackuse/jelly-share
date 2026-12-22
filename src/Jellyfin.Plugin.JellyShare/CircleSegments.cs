@@ -1,22 +1,12 @@
 using Jellyfin.Database.Implementations.Enums;
 using JellyShare.Core;
-using MediaBrowser.Controller;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.MediaSegments;
-using MediaBrowser.Controller.Plugins;
 using MediaBrowser.Model;
 using MediaBrowser.Model.MediaSegments;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace Jellyfin.Plugin.JellyShare;
-
-/// <summary>Registers the plugin's services that Jellyfin only finds through dependency injection.</summary>
-public sealed class PluginServices : IPluginServiceRegistrator
-{
-    public void RegisterServices(IServiceCollection serviceCollection, IServerApplicationHost applicationHost) =>
-        serviceCollection.AddSingleton<IMediaSegmentProvider, CircleSegmentProvider>();
-}
 
 /// <summary>
 /// Gives Remote titles the intro and credits markers their owner has (Jellyfin's media segments, e.g. from the Intro
@@ -26,25 +16,24 @@ public sealed class PluginServices : IPluginServiceRegistrator
 public sealed class CircleSegmentProvider : IMediaSegmentProvider
 {
     private readonly ILibraryManager _library;
-    private readonly IHttpClientFactory _http;
+    private readonly CircleContext _circle;
     private CircleMarkers? _markers;
 
-    public CircleSegmentProvider(ILibraryManager library, IHttpClientFactory http)
+    public CircleSegmentProvider(ILibraryManager library, CircleContext circle)
     {
         _library = library;
-        _http = http;
+        _circle = circle;
     }
 
     public string Name => "Jelly Share";
 
     public ValueTask<bool> Supports(BaseItem item) =>
-        ValueTask.FromResult(Plugin.Instance is { } plugin && item.Path is { } p && p.StartsWith(plugin.CircleRoot, StringComparison.Ordinal)
-                             && p.EndsWith(".strm", StringComparison.OrdinalIgnoreCase));
+        ValueTask.FromResult(_circle.IsRemote(item.Path) && item.Path.EndsWith(".strm", StringComparison.OrdinalIgnoreCase));
 
     public async Task<IReadOnlyList<MediaSegmentDto>> GetMediaSegments(MediaSegmentGenerationRequest request, CancellationToken cancellationToken)
     {
         var existing = request.ExistingSegments?.ToList() ?? [];
-        if (Plugin.Instance is not { } plugin || _library.GetItemById(request.ItemId) is not { Path: { } path } || !File.Exists(path))
+        if (_library.GetItemById(request.ItemId) is not { Path: { } path } || !File.Exists(path))
         {
             return existing;
         }
@@ -57,8 +46,8 @@ public sealed class CircleSegmentProvider : IMediaSegmentProvider
             return existing;
         }
 
-        _markers ??= new CircleMarkers(new MemberClient(_http.CreateClient(), plugin.Configuration.DeviceId), plugin.DataFolderPath);
-        var found = await _markers.FetchAsync(key, CopyIndex.Load(plugin.DataFolderPath), plugin.Members(), cancellationToken).ConfigureAwait(false);
+        _markers ??= new CircleMarkers(_circle.Client(), _circle.DataFolder);
+        var found = await _markers.FetchAsync(key, _circle.Copies(), _circle.Members(), cancellationToken).ConfigureAwait(false);
         if (found is null)
         {
             return existing; // nothing to ask now: the manager sees no change and keeps them

@@ -16,6 +16,22 @@ public static class StrmFolder
     /// <summary>Extensions of the files the plugin writes into Circle libraries.</summary>
     public static readonly IReadOnlySet<string> OwnedExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".strm", ".srt", ".ass", ".ssa", ".vtt" };
 
+    /// <summary>
+    /// Whether a path is the Circle folder or under it: the one rule for "is this a Remote title". A neighbour folder
+    /// whose name only starts the same (circle-old) is not inside.
+    /// </summary>
+    public static bool IsInside(string circleRoot, string? path)
+    {
+        if (path is null)
+        {
+            return false;
+        }
+
+        var root = circleRoot.TrimEnd(Path.DirectorySeparatorChar);
+        return path.TrimEnd(Path.DirectorySeparatorChar) == root
+               || path.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal);
+    }
+
     public static StrmChanges Apply(string root, IReadOnlyDictionary<string, string> wanted, IEnumerable<string>? alsoKeep = null)
     {
         Directory.CreateDirectory(root);

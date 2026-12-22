@@ -3,7 +3,6 @@ using JellyShare.Core;
 using MediaBrowser.Controller.Library;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.JellyShare.Api;
 
@@ -17,16 +16,14 @@ namespace Jellyfin.Plugin.JellyShare.Api;
 public class WizardController : ControllerBase
 {
     private readonly ILibraryManager _library;
-    private readonly IUserManager _users;
-    private readonly IHttpClientFactory _http;
-    private readonly ILogger<WizardController> _log;
+    private readonly CircleAccounts _accounts;
+    private readonly CircleContext _circle;
 
-    public WizardController(ILibraryManager library, IUserManager users, IHttpClientFactory http, ILogger<WizardController> log)
+    public WizardController(ILibraryManager library, CircleAccounts accounts, CircleContext circle)
     {
         _library = library;
-        _users = users;
-        _http = http;
-        _log = log;
+        _accounts = accounts;
+        _circle = circle;
     }
 
     public sealed record LibraryView(string Id, string Name);
@@ -62,54 +59,14 @@ public class WizardController : ControllerBase
             return BadRequest("The bitrate cap cannot be negative.");
         }
 
-        var name = CircleAccount.UserName(request.Friend);
-        if (_users.GetUserByName(name) is not null)
+        if (_accounts.FreeName(request.Friend) is null)
         {
-            return Conflict($"A user named {name} already exists. Use it, or delete it first in Dashboard → Users.");
+            var taken = CircleAccount.UserName(request.Friend);
+            return Conflict($"A user named {taken} already exists. Use it, or delete it first in Dashboard → Users.");
         }
 
-        // A new Jellyfin user has no password and may read every library: restrict it first, then set the password,
-        // and delete it if anything fails, so no open account is ever left behind.
-        var user = await _users.CreateUserAsync(name).ConfigureAwait(false);
-        string password;
-        int cap;
-        try
-        {
-            cap = request.BitrateCapMbps > 0 ? (int)Math.Round(request.BitrateCapMbps * 1_000_000) : 0;
-            var policy = _users.GetUserDto(user, null).Policy;
-            policy.IsAdministrator = false;
-            policy.IsHidden = true;
-            policy.EnableAllFolders = false;
-            policy.EnabledFolders = chosen;
-            policy.RemoteClientBitrateLimit = cap;
-            policy.EnableRemoteAccess = true;
-            policy.EnableMediaPlayback = true;
-            policy.EnableVideoPlaybackTranscoding = true; // over the cap, the owner's server transcodes
-            policy.EnablePlaybackRemuxing = true;
-            policy.EnableContentDeletion = false;
-            policy.EnableContentDeletionFromFolders = [];
-            policy.EnableContentDownloading = false;
-            policy.EnableMediaConversion = false;
-            policy.EnableLiveTvAccess = false;
-            policy.EnableLiveTvManagement = false;
-            policy.EnablePublicSharing = false;
-            policy.EnableRemoteControlOfOtherUsers = false;
-            policy.EnableSharedDeviceControl = false;
-            policy.EnableCollectionManagement = false;
-            policy.EnableSubtitleManagement = false;
-            policy.EnableSyncTranscoding = false;
-            await _users.UpdatePolicyAsync(user.Id, policy).ConfigureAwait(false);
-            password = CircleAccount.NewPassword();
-            await _users.ChangePassword(user.Id, password).ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            _log.LogError(ex, "Jelly Share: could not set up the Circle account {User}; deleting it", name);
-            await _users.DeleteUserAsync(user.Id).ConfigureAwait(false);
-            throw;
-        }
-
-        _log.LogInformation("Jelly Share: made the Circle account {User} ({Libraries} libraries, cap {Cap} bit/s)", name, chosen.Length, cap);
+        var cap = request.BitrateCapMbps > 0 ? (int)Math.Round(request.BitrateCapMbps * 1_000_000) : 0;
+        var (name, password) = await _accounts.CreateAsync(request.Friend, chosen, cap).ConfigureAwait(false);
         return Ok(new AccountView(name, password, chosen.Length, cap > 0 ? cap : null));
     }
 
@@ -117,18 +74,16 @@ public class WizardController : ControllerBase
     [HttpPost("Probe")]
     public async Task<ActionResult<ServerProbe>> Probe([FromBody] Address request, CancellationToken ct)
     {
-        if (!Uri.TryCreate(request.BaseUrl.EndsWith('/') ? request.BaseUrl : request.BaseUrl + "/", UriKind.Absolute, out var url)
-            || url.Scheme is not ("http" or "https"))
+        if (!Member.TryAddress(request.BaseUrl, out var url))
         {
             return BadRequest("Enter an http:// or https:// address, with the port, for example http://paul.tailnet.ts.net:8096");
         }
 
-        return Ok(await new MemberClient(_http.CreateClient(), Plugin.Instance!.Configuration.DeviceId).ProbeAsync(url, ct).ConfigureAwait(false));
+        return Ok(await _circle.Client().ProbeAsync(url, ct).ConfigureAwait(false));
     }
 
     private IEnumerable<MediaBrowser.Model.Entities.VirtualFolderInfo> Shareable()
     {
-        var circleRoot = Plugin.Instance!.CircleRoot;
-        return _library.GetVirtualFolders().Where(f => !f.Locations.Any(l => l.StartsWith(circleRoot, StringComparison.Ordinal)));
+        return _library.GetVirtualFolders().Where(f => !f.Locations.Any(_circle.IsRemote));
     }
 }

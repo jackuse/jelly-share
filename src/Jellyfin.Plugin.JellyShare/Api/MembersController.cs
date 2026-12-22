@@ -12,11 +12,11 @@ namespace Jellyfin.Plugin.JellyShare.Api;
 [Authorize(Policy = "RequiresElevation")]
 public class MembersController : ControllerBase
 {
-    private readonly IHttpClientFactory _http;
+    private readonly CircleContext _circle;
 
-    public MembersController(IHttpClientFactory http)
+    public MembersController(CircleContext circle)
     {
-        _http = http;
+        _circle = circle;
     }
 
     public sealed record NewMember([Required] string Name, [Required] string BaseUrl, [Required] string UserName, [Required] string Password);
@@ -40,7 +40,7 @@ public class MembersController : ControllerBase
     [HttpGet]
     public ActionResult<IEnumerable<MemberView>> List()
     {
-        var state = CircleState.Load(Plugin.Instance!.DataFolderPath).Members;
+        var state = _circle.State().Members;
         return Ok(Config.Members.Select(m => View(m, state.GetValueOrDefault(m.Name))));
     }
 
@@ -54,8 +54,8 @@ public class MembersController : ControllerBase
             return NotFound();
         }
 
-        var member = new Member(m.Name, new Uri(m.BaseUrl.EndsWith('/') ? m.BaseUrl : m.BaseUrl + "/"), m.Token);
-        var result = await new MemberClient(_http.CreateClient(), Config.DeviceId).ReadAsync(member, ct).ConfigureAwait(false);
+        var member = new Member(m.Name, Member.Address(m.BaseUrl), m.Token);
+        var result = await _circle.Client().ReadAsync(member, ct).ConfigureAwait(false);
         return Ok(result switch
         {
             CatalogResult.Read read => new CheckView(nameof(MemberStatus.Reachable), null, read.Entries.Count, read.BitrateCap),
@@ -75,22 +75,27 @@ public class MembersController : ControllerBase
     [HttpPost]
     public async Task<ActionResult<MemberView>> Add([FromBody] NewMember member, CancellationToken ct)
     {
-        var baseUrl = member.BaseUrl.EndsWith('/') ? member.BaseUrl : member.BaseUrl + "/";
+        if (!Member.TryAddress(member.BaseUrl, out var address))
+        {
+            return BadRequest("The address must start with http:// or https://");
+        }
+
+        var baseUrl = address.OriginalString;
         CircleSession session;
         try
         {
-            session = await new MemberClient(_http.CreateClient(), Config.DeviceId)
-                .AuthenticateAsync(new Uri(baseUrl), member.UserName, member.Password, ct)
+            session = await _circle.Client()
+                .AuthenticateAsync(address, member.UserName, member.Password, ct)
                 .ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is HttpRequestException or UriFormatException or TaskCanceledException)
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
             return BadRequest($"Could not log in to {baseUrl} as {member.UserName}: {ex.Message}");
         }
 
         Config.Members.RemoveAll(m => string.Equals(m.Name, member.Name, StringComparison.OrdinalIgnoreCase));
         Config.Members.Add(new MemberConfig { Name = member.Name, BaseUrl = baseUrl, UserName = member.UserName, Token = session.Token });
-        Plugin.Instance!.SaveConfiguration();
+        _circle.SaveConfiguration();
         return Ok(View(Config.Members[^1], null));
     }
 
@@ -110,14 +115,14 @@ public class MembersController : ControllerBase
             return NotFound();
         }
 
-        var baseUrl = address.BaseUrl.Trim();
-        baseUrl = baseUrl.EndsWith('/') ? baseUrl : baseUrl + "/";
-        if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
+        if (!Member.TryAddress(address.BaseUrl, out var uri))
         {
             return BadRequest("The address must start with http:// or https://");
         }
 
-        var result = await new MemberClient(_http.CreateClient(), Config.DeviceId).ReadAsync(new Member(m.Name, uri, m.Token), ct).ConfigureAwait(false);
+        var baseUrl = uri.OriginalString;
+
+        var result = await _circle.Client().ReadAsync(new Member(m.Name, uri, m.Token), ct).ConfigureAwait(false);
         switch (result)
         {
             case CatalogResult.Offline offline:
@@ -127,8 +132,8 @@ public class MembersController : ControllerBase
         }
 
         m.BaseUrl = baseUrl;
-        Plugin.Instance!.SaveConfiguration();
-        return Ok(View(m, CircleState.Load(Plugin.Instance.DataFolderPath).Members.GetValueOrDefault(m.Name)));
+        _circle.SaveConfiguration();
+        return Ok(View(m, _circle.State().Members.GetValueOrDefault(m.Name)));
     }
 
     /// <summary>Removes a Member; their titles disappear at the next Sync.</summary>
@@ -140,9 +145,9 @@ public class MembersController : ControllerBase
             return NotFound();
         }
 
-        Plugin.Instance!.SaveConfiguration();
+        _circle.SaveConfiguration();
         return NoContent();
     }
 
-    private static PluginConfiguration Config => Plugin.Instance!.Configuration;
+    private PluginConfiguration Config => _circle.Configuration;
 }

@@ -49,13 +49,13 @@ public sealed class CircleSyncScaleTests(ITestOutputHelper output) : IDisposable
         var sync = new CircleSync(new Source(answers), Path.Combine(_dir, "circle"), Path.Combine(_dir, "data"), new PlayLinks("http://localhost:8096", "sec"));
 
         var watch = Stopwatch.StartNew();
-        var first = await sync.RunAsync([], members, CancellationToken.None);
+        var first = await sync.WriteAsync([], members, CancellationToken.None);
         var firstTime = watch.Elapsed;
         watch.Restart();
-        var versions = await sync.RunAsync([], members, CancellationToken.None); // the titles both have get their versions
+        var versions = await sync.WriteAsync([], members, CancellationToken.None); // the titles both have get their versions
         var versionsTime = watch.Elapsed;
         watch.Restart();
-        var second = await sync.RunAsync([], members, CancellationToken.None);
+        var second = await sync.WriteAsync([], members, CancellationToken.None);
         var secondTime = watch.Elapsed;
         output.WriteLine($"first Sync: {first.RemoteTitles} Remote titles in {firstTime.TotalSeconds:F2} s; versions pass: {versionsTime.TotalSeconds:F2} s; then: {secondTime.TotalSeconds:F2} s");
 

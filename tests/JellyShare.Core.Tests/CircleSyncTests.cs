@@ -55,7 +55,7 @@ public sealed class CircleSyncTests : IDisposable
 
     private CircleSync Sync() => new(_source, Path.Combine(_dir, "circle"), Path.Combine(_dir, "data"), new PlayLinks("http://localhost:8096/", "sec"));
 
-    private Task<SyncReport> Run(params Member[] members) => Sync().RunAsync([], members, CancellationToken.None);
+    private Task<SyncReport> Run(params Member[] members) => Sync().WriteAsync([], members, CancellationToken.None);
 
     private string[] Strms() => Directory.Exists(Path.Combine(_dir, "circle"))
         ? Directory.GetFiles(Path.Combine(_dir, "circle"), "*.strm", SearchOption.AllDirectories)
@@ -230,7 +230,7 @@ public sealed class CircleSyncTests : IDisposable
     {
         _source.Answers["paul"] = new CatalogResult.Read([Movie("Dune", "693134", "p1")]);
 
-        var report = await Sync().RunAsync([Movie("Dune", "693134", "mine").Title], [Paul], CancellationToken.None);
+        var report = await Sync().WriteAsync([Movie("Dune", "693134", "mine").Title], [Paul], CancellationToken.None);
 
         Assert.Equal(0, report.RemoteTitles);
         Assert.Empty(Strms());

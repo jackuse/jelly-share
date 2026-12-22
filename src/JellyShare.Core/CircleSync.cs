@@ -14,14 +14,18 @@ public sealed record CircleLibrary(string Name, LibraryKind Kind, string Path);
 /// <param name="Reprobe">.strm files the Home server must probe again: their stream format may have changed (an owner's
 /// Circle bitrate cap changed, the owner replaced the file, or the title now plays from another file) or they got new
 /// subtitle files, which the Home server only notices when it probes.</param>
-/// <param name="VersionsWithheld">Versions not written yet because their title's own .strm is new: run a Sync again
-/// once the Home server has scanned it (see CircleSync.RunAsync).</param>
+/// <param name="VersionsWithheld">Versions not written yet because their title's own .strm is new: write again once
+/// the Home server has scanned it (CircleSync.RunAsync does).</param>
+/// <param name="VersionsAddedAfterScan">Versions a whole Sync wrote after scanning their new titles alone.</param>
+/// <param name="LibrariesCreated">Whether a whole Sync created a Circle library.</param>
 public sealed record SyncReport(
     IReadOnlyDictionary<string, MemberStatus> Members,
     int RemoteTitles,
     IReadOnlyDictionary<LibraryKind, StrmChanges> Changes,
     IReadOnlyList<string> Reprobe,
-    int VersionsWithheld = 0)
+    int VersionsWithheld = 0,
+    int VersionsAddedAfterScan = 0,
+    bool LibrariesCreated = false)
 {
     /// <summary>True when a Circle library changed on disk and needs a library scan.</summary>
     public bool Changed => Changes.Values.Any(c => c.Any);
@@ -30,7 +34,8 @@ public sealed record SyncReport(
 /// <summary>
 /// One Sync: reads every Member's Catalog, applies the Member status rules
 /// (Offline keeps the last Catalog read, Revoked drops it at once), plans the Remote titles,
-/// and writes the Circle libraries and the Copy index. Knows nothing about Jellyfin itself.
+/// writes the Circle libraries and the Copy index, and has the Home server scan and probe what changed.
+/// Knows nothing about Jellyfin itself: the Home server is an IHomeServer.
 /// </summary>
 public sealed class CircleSync
 {
@@ -60,7 +65,51 @@ public sealed class CircleSync
     /// <summary>The Circle libraries this Sync fills; the Home server must have one library per entry.</summary>
     public IReadOnlyList<CircleLibrary> Libraries { get; }
 
-    public async Task<SyncReport> RunAsync(IEnumerable<Title> ownTitles, IEnumerable<Member> members, CancellationToken ct)
+    /// <summary>
+    /// A whole Sync on a Home server. The order matters:
+    /// <list type="number">
+    /// <item>write the Circle libraries;</item>
+    /// <item>remove the items whose .strm is gone, which a scan does not always do;</item>
+    /// <item>make sure the libraries exist and play through this server;</item>
+    /// <item>if new titles have versions, scan the titles alone, then write their versions: in one scan, Jellyfin
+    /// can give a renamed title's watch state to one of its versions;</item>
+    /// <item>queue a scan if anything changed;</item>
+    /// <item>probe again the titles whose stream changed.</item>
+    /// </list>
+    /// </summary>
+    public async Task<SyncReport> RunAsync(IHomeServer home, IEnumerable<Member> members, CancellationToken ct)
+    {
+        var memberList = members.ToList();
+        var report = await WriteAsync(home.OwnTitles(), memberList, ct).ConfigureAwait(false);
+        home.RemoveGone();
+        var created = await home.EnsureLibrariesAsync(Libraries, ct).ConfigureAwait(false);
+        var changed = created || report.Changed;
+        if (report.VersionsWithheld > 0)
+        {
+            await home.ScanAsync(ct).ConfigureAwait(false);
+            var versions = await WriteAsync(home.OwnTitles(), memberList, ct).ConfigureAwait(false);
+            report = versions with
+            {
+                Reprobe = report.Reprobe.Concat(versions.Reprobe).Distinct(StringComparer.Ordinal).ToList(),
+                VersionsAddedAfterScan = report.VersionsWithheld - versions.VersionsWithheld,
+            };
+            changed = versions.Changed; // the scan above saw the rest
+        }
+
+        if (changed)
+        {
+            await home.QueueScanAsync(ct).ConfigureAwait(false);
+        }
+
+        home.Reprobe(report.Reprobe);
+        return report with { LibrariesCreated = created };
+    }
+
+    /// <summary>
+    /// One write pass, without the Home server: reads the Catalogs and writes the Circle libraries and the Copy
+    /// index. Versions of a title whose own .strm is new are withheld (SyncReport.VersionsWithheld).
+    /// </summary>
+    public async Task<SyncReport> WriteAsync(IEnumerable<Title> ownTitles, IEnumerable<Member> members, CancellationToken ct)
     {
         var memberList = members.ToList();
         var now = _clock();

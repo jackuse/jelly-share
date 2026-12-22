@@ -1,7 +1,37 @@
 namespace JellyShare.Core;
 
 /// <summary>Another Member of the Circle, as this Home server reaches them.</summary>
-public sealed record Member(string Name, Uri BaseUrl, string Token);
+public sealed record Member(string Name, Uri BaseUrl, string Token)
+{
+    /// <summary>
+    /// A Member's address as typed, trimmed and ending with a slash, so the Jellyfin paths resolved against it stay
+    /// under a base path (https://host/jellyfin/). Throws UriFormatException if it is not an absolute URL.
+    /// </summary>
+    public static Uri Address(string typed)
+    {
+        var url = typed.Trim();
+        return new Uri(url.EndsWith('/') ? url : url + "/", UriKind.Absolute);
+    }
+
+    /// <summary>Address, for an address someone typed: false unless it is an absolute http:// or https:// URL.</summary>
+    public static bool TryAddress(string? typed, out Uri address)
+    {
+        address = null!;
+        if (string.IsNullOrWhiteSpace(typed))
+        {
+            return false;
+        }
+
+        var url = typed.Trim();
+        if (!Uri.TryCreate(url.EndsWith('/') ? url : url + "/", UriKind.Absolute, out var parsed) || parsed.Scheme is not ("http" or "https"))
+        {
+            return false;
+        }
+
+        address = parsed;
+        return true;
+    }
+}
 
 /// <summary>How a Member's Home server answered at the last Sync (see GLOSSARY: Member status).</summary>
 public enum MemberStatus

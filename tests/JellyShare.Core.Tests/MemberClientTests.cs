@@ -44,6 +44,25 @@ public class MemberClientTests
         }
     }
 
+    [Theory]
+    [InlineData("http://paul.tailnet:8096", "http://paul.tailnet:8096/")]
+    [InlineData("http://paul.tailnet:8096/", "http://paul.tailnet:8096/")]
+    [InlineData("  https://jf.example.org/jellyfin ", "https://jf.example.org/jellyfin/")]
+    public void A_Member_address_always_ends_with_a_slash_so_relative_paths_stay_under_it(string typed, string expected) =>
+        Assert.Equal(new Uri(expected), Member.Address(typed));
+
+    [Theory]
+    [InlineData("paul.tailnet:8096")]
+    [InlineData("ftp://paul.tailnet/")]
+    [InlineData("")]
+    [InlineData(null)]
+    public void A_typed_address_must_be_an_http_URL(string? typed) =>
+        Assert.False(Member.TryAddress(typed, out _));
+
+    [Fact]
+    public void A_typed_http_address_is_accepted_with_its_slash() =>
+        Assert.True(Member.TryAddress(" http://paul.tailnet:8096 ", out var a) && a.OriginalString == "http://paul.tailnet:8096/");
+
     [Fact]
     public async Task Reads_movies_and_episodes_with_series_ids_and_skips_missing_episodes()
     {

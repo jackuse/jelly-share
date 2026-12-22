@@ -14,3 +14,9 @@ Goal: understand the context before designing a solution where friends, each wit
 | # | Slug | Question | Status |
 |---|------|----------|--------|
 | 5 | architecture-walk | Where does the plugin code (src/, tests/) show friction: shallow modules, leaking seams, logic without locality, untested parts? | done |
+
+## Wave 3 — architecture review for Jellyfin upgrades (2026-12-20)
+
+| # | Slug | Question | Status |
+|---|------|----------|--------|
+| 6 | jellyfin-coupling-walk | Where does the code (src/, tests/) depend on Jellyfin, server-side (plugin API) and over HTTP (Members' servers), and where does that coupling make a Jellyfin upgrade costly: shallow modules, leaking seams, missing tests? | done |

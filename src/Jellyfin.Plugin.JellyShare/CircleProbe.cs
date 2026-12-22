@@ -38,13 +38,15 @@ public sealed class CircleProbeTask : ILibraryPostScanTask
     private readonly IProviderManager _providers;
     private readonly IFileSystem _fileSystem;
     private readonly IMediaSegmentManager _segments;
+    private readonly CircleContext _circle;
     private readonly ILogger<CircleProbeTask> _log;
 
     /// <summary>New titles whose markers are read right after the scan; past that, Jellyfin's 12-hour task reads them.</summary>
     private const int MarkersAfterScan = 200;
 
-    public CircleProbeTask(ILibraryManager library, IProviderManager providers, IFileSystem fileSystem, IMediaSegmentManager segments, ILogger<CircleProbeTask> log)
+    public CircleProbeTask(ILibraryManager library, IProviderManager providers, IFileSystem fileSystem, IMediaSegmentManager segments, CircleContext circle, ILogger<CircleProbeTask> log)
     {
+        _circle = circle;
         _segments = segments;
         _library = library;
         _providers = providers;
@@ -54,12 +56,7 @@ public sealed class CircleProbeTask : ILibraryPostScanTask
 
     public async Task Run(IProgress<double> progress, CancellationToken cancellationToken)
     {
-        if (Plugin.Instance is not { } plugin)
-        {
-            return;
-        }
-
-        CircleCleanup.RemoveGone(_library, plugin.CircleRoot, _log);
+        CircleCleanup.RemoveGone(_library, _circle, _log);
 
         var unprobed = _library.GetItemList(new InternalItemsQuery
             {
@@ -67,12 +64,12 @@ public sealed class CircleProbeTask : ILibraryPostScanTask
                 Recursive = true,
                 IsVirtualItem = false,
             })
-            .Where(i => i.Path is { } p && p.StartsWith(plugin.CircleRoot, StringComparison.Ordinal) && i.RunTimeTicks is null or 0)
+            .Where(i => _circle.IsRemote(i.Path) && i.RunTimeTicks is null or 0)
             .ToList();
 
         // A title with no reachable Copy would only fail, and be queued again at the next scan: it waits instead.
-        var index = CopyIndex.Load(plugin.DataFolderPath);
-        var state = CircleState.Load(plugin.DataFolderPath);
+        var index = _circle.Copies();
+        var state = _circle.State();
         var worth = unprobed.Where(i => File.Exists(i.Path) && ProbePlan.HasReachableCopy(File.ReadAllText(i.Path), index, state)).ToList();
         foreach (var item in worth)
         {

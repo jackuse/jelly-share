@@ -1,5 +1,3 @@
-using JellyShare.Core;
-using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Model.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -12,12 +10,12 @@ namespace Jellyfin.Plugin.JellyShare.Api;
 [Authorize(Policy = "RequiresElevation")]
 public class CircleController : ControllerBase
 {
-    private readonly IServerConfigurationManager _server;
+    private readonly CircleContext _circle;
     private readonly ITaskManager _tasks;
 
-    public CircleController(IServerConfigurationManager server, ITaskManager tasks)
+    public CircleController(CircleContext circle, ITaskManager tasks)
     {
-        _server = server;
+        _circle = circle;
         _tasks = tasks;
     }
 
@@ -35,11 +33,10 @@ public class CircleController : ControllerBase
     [HttpGet("Settings")]
     public ActionResult<SettingsView> GetSettings()
     {
-        var plugin = Plugin.Instance!;
-        var state = CircleState.Load(plugin.DataFolderPath);
+        var state = _circle.State();
         return Ok(new SettingsView(
-            plugin.Configuration.PlaybackBaseUrl,
-            plugin.PlaybackBaseUrl(_server),
+            _circle.Configuration.PlaybackBaseUrl,
+            _circle.PlaybackBaseUrl(),
             state.LastSync,
             state.RemoteTitles,
             SyncWorker?.State is TaskState.Running or TaskState.Cancelling));
@@ -55,9 +52,8 @@ public class CircleController : ControllerBase
             return BadRequest("The playback address must be an http:// or https:// URL, or empty for automatic.");
         }
 
-        var plugin = Plugin.Instance!;
-        plugin.Configuration.PlaybackBaseUrl = value;
-        plugin.SaveConfiguration();
+        _circle.Configuration.PlaybackBaseUrl = value;
+        _circle.SaveConfiguration();
         return GetSettings();
     }
 

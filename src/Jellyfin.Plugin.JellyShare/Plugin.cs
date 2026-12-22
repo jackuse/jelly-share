@@ -35,6 +35,7 @@ public class Plugin : BasePlugin<PluginConfiguration>, IHasWebPages
         }
     }
 
+    /// <summary>Set when Jellyfin loads the plugin. Read through CircleContext only.</summary>
     public static Plugin? Instance { get; private set; }
 
     public override string Name => "Jelly Share";
@@ -42,23 +43,6 @@ public class Plugin : BasePlugin<PluginConfiguration>, IHasWebPages
     public override Guid Id => Guid.Parse("6b7f4a52-6d2c-4a8e-9d51-3c1f0e7b2a90");
 
     public override string Description => "Share Jellyfin catalogs inside a small Circle of friends, without copying files.";
-
-    /// <summary>Folder holding the Circle libraries (one sub-folder per library).</summary>
-    public string CircleRoot => Path.Combine(DataFolderPath, "circle");
-
-    /// <summary>The Members as configured, with their tokens.</summary>
-    public IEnumerable<Member> Members() =>
-        Configuration.Members.Select(m => new Member(m.Name, new Uri(m.BaseUrl.EndsWith('/') ? m.BaseUrl : m.BaseUrl + "/"), m.Token));
-
-    /// <summary>The playback address in use: the one set by hand, or this server's own HTTP port and base URL.</summary>
-    public string PlaybackBaseUrl(IConfigurationManager server)
-    {
-        var network = server.GetNetworkConfiguration();
-        return PlaybackAddress.Resolve(Configuration.PlaybackBaseUrl, network.InternalHttpPort, network.BaseUrl);
-    }
-
-    /// <summary>Builds and checks the Play URLs of this install.</summary>
-    public PlayLinks PlayUrls(IConfigurationManager server) => new(PlaybackBaseUrl(server), Configuration.PlaySecret);
 
     public IEnumerable<PluginPageInfo> GetPages() =>
     [
