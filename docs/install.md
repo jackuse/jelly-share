@@ -98,7 +98,7 @@ tailscale ping <100.x address of another of your machines>                 # fin
 
 ### From the plugin repository
 
-1. In **Dashboard → Plugins → Repositories**, press **+** and add the Jelly Share repository: the `manifest.json` address the Circle got from whoever publishes the release (see [README](../README.md#release)).
+1. In **Dashboard → Plugins → Repositories**, press **+** and add the Jelly Share repository: `https://github.com/jackuse/jelly-share/releases/latest/download/manifest.json` (see [README](../README.md#release)).
 2. In **Dashboard → Plugins → Catalog**, open **Jelly Share** and press **Install**.
 3. Restart Jellyfin.
 4. In **Dashboard → Plugins**, Jelly Share is listed as **Active**.

@@ -44,6 +44,20 @@ To install it by hand, copy those two files into `<jellyfin config>/plugins/Jell
 
 ## Release
 
+Bump `<AssemblyVersion>` in the plugin's `.csproj`, commit, then push a matching tag:
+
+```bash
+git tag v0.1.0.0 && git push origin v0.1.0.0
+```
+
+`.github/workflows/release.yml` checks that the tag matches `<AssemblyVersion>`, runs `scripts/release.sh`, and publishes a GitHub release with the zip and `manifest.json`. The manifest starts from the latest release's, so it lists every published version. The Circle's plugin repository is then:
+
+```
+https://github.com/jackuse/jelly-share/releases/latest/download/manifest.json
+```
+
+To build a release somewhere else, run the script yourself:
+
 ```bash
 ./scripts/release.sh https://example.org/jellyshare "What changed."
 ```

@@ -41,7 +41,7 @@ public sealed class CircleSyncTests : IDisposable
     private static readonly ExternalSubtitle FrForced = new(1, "subrip", "fra", IsForced: true, IsHearingImpaired: false);
 
     private string[] Files(string ext) => Directory.Exists(Path.Combine(_dir, "circle"))
-        ? Directory.GetFiles(Path.Combine(_dir, "circle"), "*" + ext, SearchOption.AllDirectories).Select(Path.GetFileName).Order().ToArray()!
+        ? Directory.GetFiles(Path.Combine(_dir, "circle"), "*" + ext, SearchOption.AllDirectories).Select(f => Path.GetFileName(f)).Order().ToArray()
         : [];
 
     private static readonly Member Paul = new("paul", new Uri("http://paul:8096/"), "tp");

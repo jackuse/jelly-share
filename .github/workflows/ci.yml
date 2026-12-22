@@ -22,11 +22,11 @@ jobs:
     outputs:
       jellyfin: ${{ steps.version.outputs.tag }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: The targeted Jellyfin version (Directory.Build.props)
         id: version
         run: echo "tag=$(scripts/jellyfin-version.sh --tag)" >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: 10.0.x
       - name: Unit tests, and MemberClient against the recorded Jellyfin answers
@@ -45,7 +45,7 @@ jobs:
       matrix:
         jellyfin: ["${{ needs.unit.outputs.jellyfin }}", "${{ inputs.jellyfin || 'unstable' }}"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Three Jellyfin servers, the Sync, playback and release suites, then the HTTP contract
         run: tests/matrix.sh "${{ matrix.jellyfin }}"
       - name: Server logs
@@ -55,7 +55,7 @@ jobs:
           for s in a b c; do podman logs "jelly-$s" > "logs/jelly-$s.log" 2>&1 || true; done
       - name: Keep the logs and the recorded answers
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: jellyfin-${{ matrix.jellyfin }}
           path: |
