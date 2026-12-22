@@ -106,7 +106,7 @@ try:
             maps += ["-map", "2:a"]
         tmp = os.path.join(os.path.dirname(E3), "tmp.mkv")
         subprocess.run(["podman", "run", "--rm", "-v", os.path.join(sys.argv[1], "media/c/playback") + ":/out:Z", "--entrypoint", "/usr/lib/jellyfin-ffmpeg/ffmpeg",
-                        "docker.io/jellyfin/jellyfin:12.4", "-hide_banner", "-loglevel", "error", "-y"]
+                        os.environ["JELLYSHARE_MEDIA_IMAGE"], "-hide_banner", "-loglevel", "error", "-y"]
                        + inputs + ["-t", "5"] + maps + ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "/out/" + tmp], check=True)
         os.replace(os.path.join(sys.argv[1], "media/c/playback", tmp), os.path.join(sys.argv[1], "media/c/playback", E3))
         call(C, "POST", "/Library/Refresh", token=tc)

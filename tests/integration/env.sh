@@ -16,7 +16,7 @@ answers() { curl -sf -o /dev/null --max-time 3 "$1/System/Info/Public"; }
 running() { [ "$(podman inspect -f '{{.State.Running}}' "$1" 2>/dev/null)" = true ]; }
 
 down() { podman rm -f jelly-a jelly-b jelly-c >/dev/null 2>&1 || true; }
-IMAGE="${JELLYFIN_IMAGE:-docker.io/jellyfin/jellyfin:12.4}"
+IMAGE="${JELLYFIN_IMAGE:-$("$ROOT/scripts/jellyfin-version.sh" --image)}"
 export JELLYFIN_IMAGE="$IMAGE"
 # A server created by an older up.sh lacks C or A's second port, or runs another Jellyfin: recreate them.
 current() {

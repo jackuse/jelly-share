@@ -2,9 +2,9 @@
 # Throwaway spike: two Jellyfin 12 servers (A = viewer, B = owner) on one podman network.
 set -euo pipefail
 cd "$(dirname "$0")"
-# The servers run JELLYFIN_IMAGE (tests/matrix.sh sets it); test media are always made with the 12.4 ffmpeg.
-IMG="${JELLYFIN_IMAGE:-docker.io/jellyfin/jellyfin:12.4}"
-FFMPEG_IMG=docker.io/jellyfin/jellyfin:12.4
+# The servers run JELLYFIN_IMAGE (tests/matrix.sh sets it); test media are always made with the targeted version's ffmpeg.
+FFMPEG_IMG="$(../../scripts/jellyfin-version.sh --image)"
+IMG="${JELLYFIN_IMAGE:-$FFMPEG_IMG}"
 NET=jshare-spike
 
 podman network exists "$NET" || podman network create "$NET"

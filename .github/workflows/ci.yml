@@ -4,11 +4,11 @@ on:
   push:
   pull_request:
   schedule:
-    - cron: "17 2 * * *" # nightly: the integration suites on 12.4 and on Jellyfin's next version
+    - cron: "17 2 * * *" # nightly: the integration suites on the targeted Jellyfin and on its next version
   workflow_dispatch:
     inputs:
       jellyfin:
-        description: "Jellyfin image tag to test besides 12.4 (unstable, 12.5, ...)"
+        description: "Jellyfin image tag to test besides the targeted one (unstable, 12.5, ...)"
         default: unstable
 
 permissions:
@@ -19,8 +19,13 @@ jobs:
     name: Unit and HTTP contract tests
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    outputs:
+      jellyfin: ${{ steps.version.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
+      - name: The targeted Jellyfin version (Directory.Build.props)
+        id: version
+        run: echo "tag=$(scripts/jellyfin-version.sh --tag)" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
@@ -38,7 +43,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        jellyfin: ["12.4", "${{ inputs.jellyfin || 'unstable' }}"]
+        jellyfin: ["${{ needs.unit.outputs.jellyfin }}", "${{ inputs.jellyfin || 'unstable' }}"]
     steps:
       - uses: actions/checkout@v4
       - name: Three Jellyfin servers, the Sync, playback and release suites, then the HTTP contract

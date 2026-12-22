@@ -1,0 +1,10 @@
+<Project>
+  <!--
+    The Jellyfin version the plugin is built against and tested on: the only place it is written.
+    The plugin's package references, its targetAbi (scripts/release.sh), the test servers' image and CI read it here
+    (scripts/jellyfin-version.sh). To move to a new Jellyfin, change it, then follow docs/jellyfin-behaviours.md.
+  -->
+  <PropertyGroup>
+    <JellyfinVersion>12.4.0</JellyfinVersion>
+  </PropertyGroup>
+</Project>

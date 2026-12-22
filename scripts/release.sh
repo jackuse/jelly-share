@@ -16,7 +16,7 @@ OUT="${RELEASE_DIR:-$ROOT/build/release}" # RELEASE_DIR: the integration test wr
 CSPROJ="$ROOT/src/Jellyfin.Plugin.JellyShare/Jellyfin.Plugin.JellyShare.csproj"
 # VERSION=x.y.z.w in the environment overrides <AssemblyVersion> (the upgrade test builds two versions).
 VERSION="${VERSION:-$(sed -n 's:.*<AssemblyVersion>\(.*\)</AssemblyVersion>.*:\1:p' "$CSPROJ")}"
-TARGET_ABI="12.4.0.0" # the Jellyfin version the plugin is built against (Jellyfin.Controller 12.4.0)
+TARGET_ABI="$("$ROOT/scripts/jellyfin-version.sh" --abi)" # the Jellyfin version the plugin is built against
 
 rm -rf "$ROOT/build/release-bin" && mkdir -p "$OUT"
 "$ROOT/scripts/dotnet.sh" build src/Jellyfin.Plugin.JellyShare -c Release -o /repo/build/release-bin \
