@@ -44,7 +44,7 @@ public class MemberClientStreamTests
 
             if (path.EndsWith("/main.m3u8", StringComparison.Ordinal))
             {
-                return Text("#EXTM3U\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXTINF:3.0,\nhls1/main/0.ts?ApiKey=tok\n#EXT-X-ENDLIST\n");
+                return Text("#EXTM3U\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXTINF:3.0,\nhls1/main/0.ts?DeviceId=d&ApiKey=tok&runtimeTicks=0\n#EXTINF:3.0,\nhls1/main/1.ts?api_key=tok\n#EXT-X-ENDLIST\n");
             }
 
             var res = new HttpResponseMessage(streamStatus) { Content = new ByteArrayContent([1, 2, 3]) };
@@ -112,6 +112,35 @@ public class MemberClientStreamTests
     }
 
     [Fact]
+    public async Task No_subtitle_is_asked_for_so_the_owner_burns_none_in()
+    {
+        // Left out, the owner picks its default subtitle and, over the cap, burns a PGS one into the transcode, although
+        // the viewer's server handles subtitles itself. Jellyfin only takes the -1 together with the file's id
+        // (MediaInfoHelper.SetDeviceSpecificData), and that id is only known from a first answer: over the cap, the
+        // transcode is asked again for the file picked, and that answer's playlist is followed.
+        var owner = new Owner(cap: 1_000_000, directOk: false);
+
+        Assert.IsType<CopyOpen.Hls>(await Open(owner));
+
+        var infos = owner.Requests.Select((r, i) => (r, i)).Where(x => x.r.RequestUri!.AbsolutePath.EndsWith("/PlaybackInfo", StringComparison.Ordinal))
+            .Select(x => JsonDocument.Parse(owner.Bodies[x.i]).RootElement).ToList();
+        Assert.Equal(2, infos.Count);
+        Assert.Equal(("ms1", -1), (infos[^1].GetProperty("MediaSourceId").GetString(), infos[^1].GetProperty("SubtitleStreamIndex").GetInt32()));
+    }
+
+    [Fact]
+    public async Task A_chosen_version_is_asked_for_once_with_no_subtitle()
+    {
+        var owner = new Owner(cap: 1_000_000, directOk: false);
+
+        await new MemberClient(new HttpClient(owner), "dev").OpenAsync(Paul, "i1", null, CancellationToken.None, mediaSourceId: "ms1");
+
+        var info = Assert.Single(owner.Requests.Select((r, i) => (r, i)), x => x.r.RequestUri!.AbsolutePath.EndsWith("/PlaybackInfo", StringComparison.Ordinal));
+        var body = JsonDocument.Parse(owner.Bodies[info.i]).RootElement;
+        Assert.Equal(("ms1", -1), (body.GetProperty("MediaSourceId").GetString(), body.GetProperty("SubtitleStreamIndex").GetInt32()));
+    }
+
+    [Fact]
     public async Task Without_a_cap_no_bitrate_limit_reaches_the_owner()
     {
         // Jellyfin's DeviceProfile defaults MaxStreamingBitrate and MaxStaticBitrate to 8 Mbit/s: left out,
@@ -134,20 +163,23 @@ public class MemberClientStreamTests
 
         var hls = Assert.IsType<CopyOpen.Hls>(await Open(owner));
 
-        Assert.Contains("hls1/main/0.ts", hls.Playlist, StringComparison.Ordinal);
-        Assert.Equal("/videos/i1/main.m3u8", hls.PlaylistUrl.AbsolutePath);
+        // Each segment line becomes a path on the owner's server, without the Circle account token.
+        Assert.Equal(
+            ["videos/i1/hls1/main/0.ts?DeviceId=d&runtimeTicks=0", "videos/i1/hls1/main/1.ts"],
+            hls.Playlist.Split('\n').Where(l => l.Length > 0 && !l.StartsWith('#')));
+        Assert.Contains("#EXT-X-ENDLIST", hls.Playlist, StringComparison.Ordinal);
         Assert.Contains(owner.Requests, r => r.RequestUri!.AbsolutePath == "/videos/i1/master.m3u8" && r.RequestUri.Query.Contains("ApiKey=tok", StringComparison.Ordinal));
         var info = owner.Bodies[owner.Requests.FindIndex(r => r.RequestUri!.AbsolutePath.EndsWith("/PlaybackInfo", StringComparison.Ordinal))];
         Assert.Contains("\"Protocol\":\"hls\"", info, StringComparison.Ordinal);
     }
 
     [Fact]
-    public async Task Open_path_adds_the_token_and_range_server_side()
+    public async Task A_segment_is_opened_with_the_token_and_range_added_server_side()
     {
         var owner = new Owner(cap: 0, directOk: true);
 
         var opened = Assert.IsType<CopyOpen.Opened>(await new MemberClient(new HttpClient(owner), "dev")
-            .OpenPathAsync(Paul, "videos/i1/hls1/main/0.ts?DeviceId=d", "bytes=0-", CancellationToken.None));
+            .OpenSegmentAsync(Paul, "videos/i1/hls1/main/0.ts?DeviceId=d", "bytes=0-", CancellationToken.None));
 
         await using var stream = opened.Stream;
         var get = owner.Requests[^1];
@@ -156,6 +188,17 @@ public class MemberClientStreamTests
         Assert.Contains("ApiKey=tok", get.RequestUri.Query, StringComparison.Ordinal);
         Assert.Equal("bytes=0-", get.Headers.Range!.ToString());
     }
+
+    [Theory]
+    [InlineData("videos/i1/hls1/main/0.ts?DeviceId=d", "i1", true)]
+    [InlineData("videos/8458debd-00f1-049e-1ccf-234abf3f823b/hls1/main/0.ts", "8458debd00f1049e1ccf234abf3f823b", true)] // the dashed form of the id
+    [InlineData("videos/OTHER/hls1/main/0.ts", "i1", false)] // another item
+    [InlineData("Users/Me", "i1", false)] // not a video path at all
+    [InlineData("videos/i1/../../Users/Me", "i1", false)] // escapes the item
+    [InlineData("videos/i1/%2e%2e/%2e%2e/Users/Me", "i1", false)] // the same, escaped
+    [InlineData("videos/i1\\..\\..\\Users/Me", "i1", false)]
+    public void A_segment_belongs_to_an_item_only_under_its_video_path(string segment, string itemId, bool belongs) =>
+        Assert.Equal(belongs, new MemberClient(new HttpClient(), "dev").IsSegmentOf(segment, itemId));
 
     [Fact]
     public async Task Refused_playback_info_is_revoked()

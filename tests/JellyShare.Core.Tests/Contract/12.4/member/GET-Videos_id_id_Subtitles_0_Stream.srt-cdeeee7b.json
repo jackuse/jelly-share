@@ -1,0 +1,6 @@
+{
+  "Request": "GET /Videos/e4de81d3a64022627530fe903821f41e/e4de81d3a64022627530fe903821f41e/Subtitles/0/Stream.srt",
+  "Status": 200,
+  "ContentType": "application/x-subrip",
+  "Body": "1\n00:00:01,000 --> 00:00:03,000\nVersion 1080p\n"
+}

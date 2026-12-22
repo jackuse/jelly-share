@@ -1,24 +1,23 @@
-using System.Net;
-using System.Runtime.CompilerServices;
-using System.Text;
 using System.Text.Json;
+using System.Web;
 using JellyShare.Core;
 using Xunit;
 
 namespace JellyShare.Core.Tests;
 
 /// <summary>
-/// HTTP contract: MemberClient against the answers a real Jellyfin gave, one folder per Jellyfin version under
-/// Contract/ (recorded by tests/contract/record.py). A Jellyfin upgrade that renames or drops a field the plugin reads
-/// fails here once its answers are recorded. The owner's media is fixed by tests/integration/playback.sh, so what the
-/// plugin must read from them does not depend on the version.
+/// HTTP contract: MemberClient, and CirclePlayback over it, against the answers a real Jellyfin gave to the very calls
+/// MemberClient makes, one folder per Jellyfin version under Contract/ (recorded by <see cref="ContractRecorder"/>).
+/// A Jellyfin upgrade that renames or drops a field the plugin reads fails here once its answers are recorded; a call
+/// the plugin makes that was not recorded fails as well. The owner's media is fixed by tests/integration/playback.sh
+/// and tests/contract/prepare.py, so what the plugin must read from them does not depend on the version.
 /// </summary>
 public sealed class ContractTests
 {
     public static TheoryData<string> Versions()
     {
         var data = new TheoryData<string>();
-        foreach (var dir in Directory.GetDirectories(ContractRoot()).Order(StringComparer.Ordinal))
+        foreach (var dir in Directory.GetDirectories(ContractAnswers.Root()).Order(StringComparer.Ordinal))
         {
             data.Add(Path.GetFileName(dir));
         }
@@ -26,109 +25,174 @@ public sealed class ContractTests
         return data;
     }
 
-    private static string ContractRoot([CallerFilePath] string here = "") => Path.Combine(Path.GetDirectoryName(here)!, "Contract");
+    private static readonly Member Carol = new("carol", new Uri("http://carol:8096/"), ContractAnswers.Token);
 
-    /// <summary>Answers as the recorded owner did; PlaybackInfo answers as for a title under or over the cap.</summary>
-    private sealed class RecordedOwner(string version, bool overCap) : HttpMessageHandler
+    private const string Password = "spike-pass"; // the test environment's, in the login request the recording hashed
+
+    private sealed record Owner(ContractAnswers.Replay Replay, MemberClient Client, IReadOnlyDictionary<string, string> Ids);
+
+    private static Owner In(string version, string scene)
     {
-        public List<string> Asked { get; } = [];
-
-        public string File(string name) => System.IO.File.ReadAllText(Path.Combine(ContractRoot(), version, name));
-
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
-        {
-            var url = request.RequestUri!.PathAndQuery;
-            Asked.Add(url);
-            var path = request.RequestUri.AbsolutePath;
-            var query = Uri.UnescapeDataString(request.RequestUri.Query);
-            string? body =
-                path.EndsWith("/Users/AuthenticateByName", StringComparison.Ordinal) ? File("auth.json")
-                : path.EndsWith("/Users/Me", StringComparison.Ordinal) ? File("me.json")
-                : path.EndsWith("/Items", StringComparison.Ordinal) && query.Contains("includeItemTypes=Series", StringComparison.Ordinal) ? File("series.json")
-                : path.EndsWith("/Items", StringComparison.Ordinal) ? File("items.json")
-                : path.EndsWith("/PlaybackInfo", StringComparison.Ordinal) ? File(overCap ? "playback-transcode.json" : "playback-direct.json")
-                : path.EndsWith("/master.m3u8", StringComparison.Ordinal) ? File("master.m3u8")
-                : path.EndsWith(".m3u8", StringComparison.Ordinal) ? File("variant.m3u8")
-                : path.EndsWith("/stream", StringComparison.Ordinal) ? "the file"
-                : path.Contains("/MediaSegments/", StringComparison.Ordinal) ? File("segments.json")
-                : null;
-            return Task.FromResult(body is null
-                ? new HttpResponseMessage(HttpStatusCode.NotFound)
-                : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") });
-        }
+        var replay = new ContractAnswers.Replay(version, scene);
+        return new Owner(replay, new MemberClient(new HttpClient(replay), "jellyshare-contract"), ContractAnswers.Replay.Ids(version));
     }
 
-    private static readonly Member Carol = new("carol", new Uri("http://carol:8096/"), "recorded-token");
+    [Theory]
+    [MemberData(nameof(Versions))]
+    public async Task The_address_check_finds_a_jellyfin(string version)
+    {
+        var owner = In(version, "member");
 
-    private static string Id(RecordedOwner owner, string name) => JsonDocument.Parse(owner.File("ids.json")).RootElement.GetProperty(name).GetString()!;
+        var probe = await owner.Client.ProbeAsync(Carol.BaseUrl, CancellationToken.None);
+
+        Assert.Equal((true, owner.Ids["Server"]), (probe.Answers, probe.Version));
+        Assert.Empty(owner.Replay.Missing);
+    }
 
     [Theory]
     [MemberData(nameof(Versions))]
     public async Task Logging_in_gives_the_circle_account_token_and_id(string version)
     {
-        var owner = new RecordedOwner(version, overCap: false);
-        var session = await new MemberClient(new HttpClient(owner), "dev").AuthenticateAsync(Carol.BaseUrl, "circle-a", "pw", CancellationToken.None);
+        var owner = In(version, "member");
 
-        Assert.Equal("recorded-token", session.Token);
-        Assert.Equal(JsonDocument.Parse(owner.File("me.json")).RootElement.GetProperty("Id").GetString(), session.UserId);
+        var session = await owner.Client.AuthenticateAsync(Carol.BaseUrl, "circle-contract", Password, CancellationToken.None);
+
+        Assert.Equal(ContractAnswers.Token, session.Token);
+        Assert.Matches("^[0-9a-f]{32}$", session.UserId);
+        Assert.Empty(owner.Replay.Missing);
     }
 
     [Theory]
     [MemberData(nameof(Versions))]
-    public async Task The_catalog_lists_the_movie_and_every_episode_with_what_names_and_probes_them(string version)
+    public async Task The_catalog_lists_every_title_with_what_names_and_probes_them(string version)
     {
-        var owner = new RecordedOwner(version, overCap: false);
+        var owner = In(version, "member");
 
-        var read = Assert.IsType<CatalogResult.Read>(await new MemberClient(new HttpClient(owner), "dev").ReadAsync(Carol, CancellationToken.None));
+        var read = Assert.IsType<CatalogResult.Read>(await owner.Client.ReadAsync(Carol, CancellationToken.None));
 
+        Assert.Empty(owner.Replay.Missing);
         Assert.Null(read.BitrateCap); // the Circle account has no cap
-        var movie = Assert.Single(read.Entries, e => e.Title.Kind == TitleKind.Movie);
-        Assert.Equal(("Tears of Steel", 2012, "133701", Id(owner, "Movie")), (movie.Title.Name, movie.Title.Year, movie.Title.ProviderIds["Tmdb"], movie.ItemId));
+        var movie = Assert.Single(read.Entries, e => e.ItemId == owner.Ids["Movie"]);
+        Assert.Equal(("Tears of Steel", 2012, "133701"), (movie.Title.Name, movie.Title.Year, movie.Title.ProviderIds["Tmdb"]));
         Assert.EndsWith("|Video:h264|Audio:aac:eng|Audio:aac:fra|Subtitle:pgssub:eng|Subtitle:subrip:fra", movie.Media, StringComparison.OrdinalIgnoreCase);
         Assert.Matches(@"^[1-9]\d*\|", movie.Media); // the runtime comes first
 
         var episodes = read.Entries.Where(e => e.Title.Kind == TitleKind.Episode).OrderBy(e => (e.Title.Season, e.Title.Episode)).ToList();
         Assert.Equal([(0, 1, (int?)null), (1, 1, 2), (1, 3, null)], episodes.Select(e => (e.Title.Season!.Value, e.Title.Episode!.Value, e.Title.EpisodeEnd)));
         Assert.All(episodes, e => Assert.Equal(("Severance", "371980"), (e.Title.SeriesName, e.Title.SeriesProviderIds!["Tvdb"])));
-        Assert.Contains(episodes, e => e.ItemId == Id(owner, "Episode3"));
-        Assert.Equal(4, read.Entries.Count);
+        Assert.Contains(episodes, e => e.ItemId == owner.Ids["Episode3"]);
+
+        // One title in two files: both files, and the external subtitle of the one listed.
+        var versions = Assert.Single(read.Entries, e => e.ItemId == owner.Ids["Versions"]);
+        Assert.Equal("424242", versions.Title.ProviderIds["Tmdb"]);
+        Assert.Equal(2, versions.Sources!.Count);
+        Assert.Contains(versions.Sources, s => s.Id == owner.Ids["SecondVersion"]);
+        Assert.All(versions.Sources, s => Assert.NotNull(s.Width));
+        Assert.Equal(("subrip", "fra"), (Assert.Single(versions.Subtitles!).Codec.ToLowerInvariant(), Assert.Single(versions.Subtitles!).Language));
+        Assert.Equal(5, read.Entries.Count);
     }
 
     [Theory]
     [MemberData(nameof(Versions))]
     public async Task Under_the_cap_the_file_is_asked_as_is(string version)
     {
-        var owner = new RecordedOwner(version, overCap: false);
-        var movie = Id(owner, "Movie");
-        var source = JsonDocument.Parse(owner.File("playback-direct.json")).RootElement.GetProperty("MediaSources")[0].GetProperty("Id").GetString();
+        var owner = In(version, "member");
+        var movie = owner.Ids["Movie"];
 
-        var opened = await new MemberClient(new HttpClient(owner), "dev").OpenAsync(Carol, movie, null, CancellationToken.None);
+        var opened = await owner.Client.OpenAsync(Carol, movie, "bytes=0-99", CancellationToken.None);
 
         await using var stream = Assert.IsType<CopyOpen.Opened>(opened).Stream;
-        Assert.Contains($"/Videos/{movie}/stream?static=true&mediaSourceId={source}&ApiKey=recorded-token", owner.Asked);
+        Assert.Empty(owner.Replay.Missing);
+        Assert.Contains(owner.Replay.Asked, a => a.StartsWith($"/Videos/{movie}/stream?static=true&mediaSourceId=", StringComparison.Ordinal) && a.EndsWith($"&ApiKey={ContractAnswers.Token}", StringComparison.Ordinal));
+        Assert.StartsWith("video/", stream.Headers["Content-Type"], StringComparison.Ordinal);
     }
 
     [Theory]
     [MemberData(nameof(Versions))]
-    public async Task Over_the_cap_the_owner_transcode_playlist_is_followed(string version)
+    public async Task A_chosen_version_plays_that_file(string version)
     {
-        var owner = new RecordedOwner(version, overCap: true);
+        var owner = In(version, "member");
 
-        var opened = await new MemberClient(new HttpClient(owner), "dev").OpenAsync(Carol, Id(owner, "Movie"), null, CancellationToken.None);
+        var opened = await owner.Client.OpenAsync(Carol, owner.Ids["Versions"], null, CancellationToken.None, owner.Ids["SecondVersion"]);
 
-        var hls = Assert.IsType<CopyOpen.Hls>(opened);
-        Assert.Contains("#EXTINF", hls.Playlist, StringComparison.Ordinal);
-        Assert.Contains("ApiKey=recorded-token", hls.PlaylistUrl.Query, StringComparison.Ordinal);
+        await using var stream = Assert.IsType<CopyOpen.Opened>(opened).Stream;
+        Assert.Empty(owner.Replay.Missing);
+        Assert.Contains(owner.Replay.Asked, a => a.Contains($"mediaSourceId={owner.Ids["SecondVersion"]}&", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [MemberData(nameof(Versions))]
+    public async Task An_external_subtitle_is_read_as_text(string version)
+    {
+        var owner = In(version, "member");
+        var read = Assert.IsType<CatalogResult.Read>(await owner.Client.ReadAsync(Carol, CancellationToken.None));
+        var versions = Assert.Single(read.Entries, e => e.ItemId == owner.Ids["Versions"]);
+
+        var text = await owner.Client.ReadSubtitleAsync(Carol, versions.ItemId, Assert.Single(versions.Subtitles!), CancellationToken.None);
+
+        Assert.Empty(owner.Replay.Missing);
+        Assert.Contains("00:00:01,000 --> 00:00:03,000", text, StringComparison.Ordinal);
     }
 
     [Theory]
     [MemberData(nameof(Versions))]
     public async Task The_intro_marker_is_read(string version)
     {
-        var owner = new RecordedOwner(version, overCap: false);
+        var owner = In(version, "member");
 
-        var read = await new MemberClient(new HttpClient(owner), "dev").ReadMarkersAsync(Carol, Id(owner, "Episode3"), CancellationToken.None);
+        var read = await owner.Client.ReadMarkersAsync(Carol, owner.Ids["Episode3"], CancellationToken.None);
 
+        Assert.Empty(owner.Replay.Missing);
         Assert.Equal([new Marker("Intro", 10_000_000, 30_000_000)], Assert.IsType<MarkersResult.Read>(read).Markers);
+    }
+
+    [Theory]
+    [MemberData(nameof(Versions))]
+    public async Task Over_the_cap_the_owner_transcode_burns_no_subtitle_and_its_segments_come_without_token(string version)
+    {
+        var owner = In(version, "capped");
+
+        var hls = Assert.IsType<CopyOpen.Hls>(await owner.Client.OpenAsync(Carol, owner.Ids["Movie"], null, CancellationToken.None));
+
+        Assert.Empty(owner.Replay.Missing);
+        var segments = hls.Playlist.Split('\n').Where(l => l.Length > 0 && !l.StartsWith('#')).ToList();
+        Assert.NotEmpty(segments);
+        Assert.All(segments, s => Assert.True(owner.Client.IsSegmentOf(s, owner.Ids["Movie"]), s));
+        Assert.DoesNotContain(ContractAnswers.Token, hls.Playlist, StringComparison.Ordinal);
+
+        // The master playlist followed names no subtitle stream: the owner burns none in (it would say SubtitleStreamIndex=3).
+        var master = Assert.Single(owner.Replay.Asked, a => a.Contains("/master.m3u8", StringComparison.Ordinal));
+        Assert.Null(HttpUtility.ParseQueryString(new Uri(Carol.BaseUrl, master).Query)["SubtitleStreamIndex"]);
+    }
+
+    [Theory]
+    [MemberData(nameof(Versions))]
+    public async Task Over_the_cap_the_viewer_plays_the_rewritten_playlist_and_its_first_segment_through_its_own_server(string version)
+    {
+        var owner = In(version, "capped");
+        var index = new Dictionary<string, IReadOnlyList<Copy>> { ["movie-tmdb-133701"] = [new Copy("carol", owner.Ids["Movie"])] };
+        var playback = new CirclePlayback(owner.Client, index, new PlayLinks("http://localhost:8096/", "sec"));
+
+        var playing = Assert.IsType<PlaybackOutcome.Playing>(await playback.OpenAsync("movie-tmdb-133701", [Carol], null, CancellationToken.None));
+        await using var _ = playing.Stream;
+        var first = new StreamReader(playing.Stream.Body).ReadToEnd().Split('\n').First(l => l.Length > 0 && !l.StartsWith('#'));
+        var query = HttpUtility.ParseQueryString(new Uri(first).Query);
+        var segment = await playback.OpenSegmentAsync("movie-tmdb-133701", query["m"]!, query["p"]!, [Carol], null, CancellationToken.None);
+
+        await using var relayed = Assert.IsType<PlaybackOutcome.Playing>(segment).Stream;
+        Assert.Empty(owner.Replay.Missing);
+        Assert.StartsWith("http://localhost:8096/JellyShare/Play/movie-tmdb-133701/segment/", first, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [MemberData(nameof(Versions))]
+    public async Task A_refused_token_is_revoked(string version)
+    {
+        var owner = In(version, "revoked");
+
+        var read = await owner.Client.ReadAsync(Carol, CancellationToken.None);
+
+        Assert.Empty(owner.Replay.Missing);
+        Assert.Equal("401 Unauthorized", Assert.IsType<CatalogResult.Revoked>(read).Reason);
     }
 }

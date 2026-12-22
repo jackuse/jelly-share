@@ -1,0 +1,36 @@
+{
+  "Request": "GET /Items?userId=5828794185f242bdb61ad38d1826425e&recursive=true&includeItemTypes=Series&fields=ProviderIds,MediaStreams,MediaSourceCount&enableImages=false&enableUserData=false&startIndex=0&limit=500",
+  "Status": 200,
+  "ContentType": "application/json",
+  "Body": {
+    "Items": [
+      {
+        "Name": "Severance",
+        "ServerId": "514249b4427940f1a96490a7f961abed",
+        "Id": "dc861d6eeeeb649a0c52877918f7f907",
+        "PremiereDate": "2022-02-17T00:00:00.0000000Z",
+        "OfficialRating": "TV-MA",
+        "ChannelId": null,
+        "CommunityRating": 8.385,
+        "RunTimeTicks": 0,
+        "ProductionYear": 2022,
+        "ProviderIds": {
+          "Imdb": "tt11280740",
+          "Tmdb": "95396",
+          "Tvdb": "371980"
+        },
+        "IsFolder": true,
+        "Type": "Series",
+        "Status": "Continuing",
+        "AirDays": [],
+        "ImageBlurHashes": {},
+        "LocationType": "FileSystem",
+        "MediaType": "Unknown",
+        "EndDate": "2025-03-20T00:00:00.0000000Z",
+        "OriginalLanguage": "en"
+      }
+    ],
+    "TotalRecordCount": 1,
+    "StartIndex": 0
+  }
+}

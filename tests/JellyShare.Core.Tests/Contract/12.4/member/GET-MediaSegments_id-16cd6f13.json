@@ -1,0 +1,18 @@
+{
+  "Request": "GET /MediaSegments/f7f5c2d3fd3f620157a08edad1f13e74",
+  "Status": 200,
+  "ContentType": "application/json",
+  "Body": {
+    "Items": [
+      {
+        "Id": "ca428bf0582c509d9f3e54a82575c820",
+        "ItemId": "f7f5c2d3fd3f620157a08edad1f13e74",
+        "Type": "Intro",
+        "StartTicks": 10000000,
+        "EndTicks": 30000000
+      }
+    ],
+    "TotalRecordCount": 1,
+    "StartIndex": 0
+  }
+}

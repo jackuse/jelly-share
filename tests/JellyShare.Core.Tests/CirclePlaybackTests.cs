@@ -23,11 +23,14 @@ public class CirclePlaybackTests
             return Task.FromResult(ByItem[itemId]());
         }
 
-        public Task<CopyOpen> OpenPathAsync(Member member, string path, string? range, CancellationToken ct)
+        public Task<CopyOpen> OpenSegmentAsync(Member member, string segment, string? range, CancellationToken ct)
         {
-            PathCalls.Add((member.Name, path, range));
+            PathCalls.Add((member.Name, segment, range));
             return Task.FromResult(Opened("segment"));
         }
+
+        // MemberClient's rule is tested in MemberClientStreamTests; here a segment is anything under the item.
+        public bool IsSegmentOf(string segment, string itemId) => segment.StartsWith($"videos/{itemId}/", StringComparison.Ordinal);
     }
 
     private static readonly PlayLinks Links = new("http://localhost:8096/", "sec");
@@ -49,13 +52,14 @@ public class CirclePlaybackTests
     private static Task<PlaybackOutcome> Segment(FakeStreams streams, string key, string member, string path) =>
         new CirclePlayback(streams, Index, Links).OpenSegmentAsync(key, member, path, [Paul, Lea], "bytes=0-", CancellationToken.None);
 
+    // As MemberClient hands it over: every segment line is a token-free path on the owner's server.
     private const string LeaPlaylist =
-        "#EXTM3U\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXTINF:3.0,\nhls1/main/0.ts?DeviceId=d&ApiKey=tl&runtimeTicks=0\n#EXTINF:3.0,\nhls1/main/1.ts?DeviceId=d&ApiKey=tl&runtimeTicks=30000000\n#EXT-X-ENDLIST\n";
+        "#EXTM3U\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXTINF:3.0,\nvideos/l1/hls1/main/0.ts?DeviceId=d&runtimeTicks=0\n#EXTINF:3.0,\nvideos/l1/hls1/main/1.ts?DeviceId=d&runtimeTicks=30000000\n#EXT-X-ENDLIST\n";
 
     [Fact]
-    public async Task Over_the_cap_the_owners_playlist_is_rewritten_to_token_free_local_segment_urls()
+    public async Task Over_the_cap_the_owners_playlist_is_rewritten_to_local_segment_urls()
     {
-        var streams = new FakeStreams { ByItem = { ["l1"] = () => new CopyOpen.Hls(LeaPlaylist, new Uri("http://lea:8096/videos/l1/main.m3u8?x=1")) } };
+        var streams = new FakeStreams { ByItem = { ["l1"] = () => new CopyOpen.Hls(LeaPlaylist) } };
 
         var playing = Assert.IsType<PlaybackOutcome.Playing>(await Play(streams, "movie-tmdb-1"));
 
@@ -68,7 +72,6 @@ public class CirclePlaybackTests
             // Keeps the segment's file name: ffmpeg's HLS reader only accepts segments with a known extension.
             "http://localhost:8096/JellyShare/Play/movie-tmdb-1/segment/0.ts?m=lea&p=" + Uri.EscapeDataString("videos/l1/hls1/main/0.ts?DeviceId=d&runtimeTicks=0") + "&s=sec",
             segments[0]);
-        Assert.DoesNotContain("ApiKey", body, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("#EXT-X-ENDLIST", body, StringComparison.Ordinal);
     }
 
@@ -84,8 +87,6 @@ public class CirclePlaybackTests
 
     [Theory]
     [InlineData("movie-tmdb-1", "lea", "videos/OTHER/hls1/main/0.ts")] // not this Copy's item
-    [InlineData("movie-tmdb-1", "lea", "Users/Me")] // not a video path at all
-    [InlineData("movie-tmdb-1", "lea", "videos/l1/../../Users/Me")] // escapes the item
     [InlineData("movie-tmdb-1", "stranger", "videos/l1/hls1/main/0.ts")] // not a Member holding a Copy
     [InlineData("movie-tmdb-404", "lea", "videos/l1/hls1/main/0.ts")] // unknown title
     public async Task Segment_requests_outside_the_titles_copies_are_refused(string key, string member, string path)
@@ -95,18 +96,6 @@ public class CirclePlaybackTests
         Assert.IsType<PlaybackOutcome.UnknownTitle>(await Segment(streams, key, member, path));
 
         Assert.Empty(streams.PathCalls);
-    }
-
-    [Fact]
-    public async Task Segment_path_may_use_the_dashed_form_of_the_item_id()
-    {
-        var index = new Dictionary<string, IReadOnlyList<Copy>> { ["movie-tmdb-2"] = [new Copy("lea", "8458debd00f1049e1ccf234abf3f823b")] };
-        var streams = new FakeStreams();
-
-        var outcome = await new CirclePlayback(streams, index, Links)
-            .OpenSegmentAsync("movie-tmdb-2", "lea", "videos/8458debd-00f1-049e-1ccf-234abf3f823b/hls1/main/0.ts", [Lea], null, CancellationToken.None);
-
-        Assert.IsType<PlaybackOutcome.Playing>(outcome);
     }
 
     [Fact]

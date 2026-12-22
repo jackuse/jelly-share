@@ -19,7 +19,7 @@ Status: plugin 0.1.0, targets **Jellyfin 12.4** (`net10.0`).
 | `src/JellyShare.Core` | Pure logic, no Jellyfin dependency: planning and dedup (`CirclePlanner`), Sync (`CircleSync`), playback and HLS rewrite (`CirclePlayback`), HTTP to other Members (`MemberClient`), `.strm` and subtitle files (`StrmFolder`). |
 | `src/Jellyfin.Plugin.JellyShare` | Thin Jellyfin adapters: the scheduled Sync task, the post-scan probe, the `Play` and `Members` API controllers, the config page. |
 | `tests/JellyShare.Core.Tests` | xUnit unit tests for Core, and the HTTP contract tests (`ContractTests`, recorded answers in `Contract/<jellyfin version>/`). |
-| `tests/contract` | `record.py`, which records a real Jellyfin's answers for the contract tests. |
+| `tests/contract` | `prepare.py`, which prepares server C for recording a Jellyfin's answers (`ContractRecorder` records them). |
 | `tests/matrix.sh` | Every integration suite on one Jellyfin version, from fresh servers. |
 | `.github/workflows/ci.yml` | CI: unit and contract tests on every push, the matrix nightly. |
 | `tests/integration` | End-to-end test against two real Jellyfin servers in containers. |
@@ -58,13 +58,17 @@ Upload both files to that address. Users then add `<address>/manifest.json` unde
 ./scripts/dotnet.sh test tests/JellyShare.Core.Tests
 ```
 
-They include the HTTP contract tests: `MemberClient` reads answers a real Jellyfin gave (login, catalog, playback under and over the cap, the HLS playlists, markers), one folder per version under `tests/JellyShare.Core.Tests/Contract/`. Each folder must give the same result, so a Jellyfin version that renames or drops a field the plugin reads fails there. To record a version's answers, run `playback.sh` on it, then:
+They include the HTTP contract tests: `MemberClient`, and `CirclePlayback` over it, replay the answers a real Jellyfin gave to the very calls `MemberClient` makes (address check, login, catalog with a title in two files, playback under and over the cap, the HLS playlists and a segment, a subtitle, markers, a refused token), one folder per version under `tests/JellyShare.Core.Tests/Contract/`. Each folder must give the same result, so a Jellyfin version that renames or drops a field the plugin reads fails there. A call that was not recorded fails too: after changing a request `MemberClient` sends, record again.
+
+`ContractRecorder` records them by running `MemberClient` against server C; `tests/matrix.sh` does it after the integration suites. By hand, on servers that `playback.sh` left running:
 
 ```bash
-python3 -I tests/contract/record.py spikes/01-forced-relay tests/JellyShare.Core.Tests/Contract/<version>
+python3 -I tests/contract/prepare.py spikes/01-forced-relay
+JELLYSHARE_RECORD_VERSION=<version> JELLYSHARE_RECORD_OWNER=http://localhost:18098 JELLYSHARE_RECORD_PASSWORD=spike-pass \
+  ./scripts/dotnet.sh test tests/JellyShare.Core.Tests --filter "FullyQualifiedName~ContractRecorder"
 ```
 
-The token in the answers is replaced with `recorded-token`.
+One file per request, named by `ContractAnswers.FileName`; the Circle account token is replaced with `recorded-token`.
 
 ## Test servers
 

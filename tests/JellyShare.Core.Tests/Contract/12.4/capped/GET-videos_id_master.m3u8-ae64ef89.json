@@ -1,0 +1,6 @@
+{
+  "Request": "GET /videos/68ff1626-6b5f-4fca-46dd-73a75aa8fd76/master.m3u8?DeviceId=jellyshare-contract&MediaSourceId=68ff16266b5f4fca46dd73a75aa8fd76&VideoCodec=h264&AudioCodec=aac&AudioStreamIndex=1&VideoBitrate=64000&AudioBitrate=128000&MaxFramerate=24&SegmentContainer=ts&PlaySessionId=445e0ec3ea4f49d59f95a81e0c31daa7&ApiKey=recorded-token&RequireAvc=false&EnableAudioVbrEncoding=true&Tag=8ab405cdfca55ec1d7d8f3de8bc0a4cc&SubtitleMethod=Encode&h264-level=30&h264-videobitdepth=8&h264-profile=high&TranscodeReasons=ContainerBitrateExceedsLimit",
+  "Status": 200,
+  "ContentType": "application/vnd.apple.mpegurl",
+  "Body": "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=192000,AVERAGE-BANDWIDTH=192000,VIDEO-RANGE=SDR,CODECS=\"avc1.64001E,mp4a.40.2\",RESOLUTION=416x234,FRAME-RATE=24\nmain.m3u8?DeviceId=jellyshare-contract&MediaSourceId=68ff16266b5f4fca46dd73a75aa8fd76&VideoCodec=h264&AudioCodec=aac&AudioStreamIndex=1&VideoBitrate=64000&AudioBitrate=128000&MaxFramerate=24&SegmentContainer=ts&PlaySessionId=445e0ec3ea4f49d59f95a81e0c31daa7&ApiKey=recorded-token&RequireAvc=false&EnableAudioVbrEncoding=true&Tag=8ab405cdfca55ec1d7d8f3de8bc0a4cc&SubtitleMethod=Encode&h264-level=30&h264-videobitdepth=8&h264-profile=high&TranscodeReasons=ContainerBitrateExceedsLimit\n"
+}

@@ -1,0 +1,6 @@
+{
+  "Request": "GET /Videos/e4de81d3a64022627530fe903821f41e/stream?static=true&mediaSourceId=6686ba1934395b4612e13403e075caa3&ApiKey=recorded-token",
+  "Status": 200,
+  "ContentType": "video/x-matroska",
+  "Body": null
+}

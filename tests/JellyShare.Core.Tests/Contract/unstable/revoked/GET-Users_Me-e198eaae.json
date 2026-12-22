@@ -1,0 +1,6 @@
+{
+  "Request": "GET /Users/Me",
+  "Status": 401,
+  "ContentType": null,
+  "Body": null
+}

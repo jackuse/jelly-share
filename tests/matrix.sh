@@ -20,8 +20,11 @@ for suite in sync playback release; do
 done
 
 echo "== HTTP contract"
-# Needs C as playback.sh left it: its Playback libraries, and the plugin (to serve the intro marker).
-python3 -I "$ROOT/tests/contract/record.py" "$ROOT/spikes/01-forced-relay" "$ROOT/tests/JellyShare.Core.Tests/Contract/$TAG" \
+# Needs C as playback.sh left it: its Playback libraries, and the plugin (to serve the intro marker). prepare.py adds
+# the contract's own accounts and titles; ContractRecorder then runs MemberClient against C and saves every answer.
+python3 -I "$ROOT/tests/contract/prepare.py" "$ROOT/spikes/01-forced-relay" \
+  && JELLYSHARE_RECORD_VERSION="$TAG" JELLYSHARE_RECORD_OWNER=http://localhost:18098 JELLYSHARE_RECORD_PASSWORD=spike-pass \
+     "$ROOT/scripts/dotnet.sh" test tests/JellyShare.Core.Tests --filter "FullyQualifiedName~ContractRecorder" \
   && "$ROOT/scripts/dotnet.sh" test tests/JellyShare.Core.Tests --filter "FullyQualifiedName~ContractTests" \
   || { echo "== HTTP contract FAILED on Jellyfin $TAG"; status=1; }
 

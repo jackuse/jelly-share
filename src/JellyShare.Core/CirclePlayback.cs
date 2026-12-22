@@ -36,8 +36,11 @@ public abstract record CopyOpen
 
     public sealed record Opened(RemoteStream Stream) : CopyOpen;
 
-    /// <summary>Over the cap: the owner's HLS variant playlist, and its URL to resolve segment lines against.</summary>
-    public sealed record Hls(string Playlist, Uri PlaylistUrl) : CopyOpen;
+    /// <summary>
+    /// Over the cap: the owner's HLS variant playlist. Every segment line is already a segment reference: a token-free
+    /// path on the owner's server, to hand back to <see cref="ICopyStreams.OpenSegmentAsync"/>.
+    /// </summary>
+    public sealed record Hls(string Playlist) : CopyOpen;
 
     /// <summary>The Copy cannot be played now; Status says why (Offline or Revoked).</summary>
     public sealed record Unavailable(MemberStatus Status, string Reason) : CopyOpen;
@@ -52,8 +55,11 @@ public interface ICopyStreams
     /// </summary>
     Task<CopyOpen> OpenAsync(Member member, string itemId, string? range, CancellationToken ct, string? mediaSourceId = null);
 
-    /// <summary>Opens a path on the owner's server (an HLS segment), adding the Circle account token server-side.</summary>
-    Task<CopyOpen> OpenPathAsync(Member member, string path, string? range, CancellationToken ct);
+    /// <summary>Opens a segment reference of an <see cref="CopyOpen.Hls"/> playlist, adding the Circle account token server-side.</summary>
+    Task<CopyOpen> OpenSegmentAsync(Member member, string segment, string? range, CancellationToken ct);
+
+    /// <summary>True when a segment reference can only be a segment of that item: nothing else on the owner's server.</summary>
+    bool IsSegmentOf(string segment, string itemId);
 }
 
 /// <summary>A version the viewer picked in Jellyfin's version list: one Member's Copy, and one of its files.</summary>
@@ -149,14 +155,14 @@ public sealed class CirclePlayback
     {
         var member = members.FirstOrDefault(m => string.Equals(m.Name, memberName, StringComparison.OrdinalIgnoreCase));
         var copy = _index.TryGetValue(key, out var copies)
-            ? copies.FirstOrDefault(c => string.Equals(c.Member, memberName, StringComparison.OrdinalIgnoreCase) && IsUnderItem(path, c.ItemId))
+            ? copies.FirstOrDefault(c => string.Equals(c.Member, memberName, StringComparison.OrdinalIgnoreCase) && _streams.IsSegmentOf(path, c.ItemId))
             : null;
         if (member is null || copy is null)
         {
             return new PlaybackOutcome.UnknownTitle();
         }
 
-        return await _streams.OpenPathAsync(member, path, range, ct).ConfigureAwait(false) switch
+        return await _streams.OpenSegmentAsync(member, path, range, ct).ConfigureAwait(false) switch
         {
             CopyOpen.Opened opened => new PlaybackOutcome.Playing(opened.Stream, copy),
             CopyOpen.Unavailable u => new PlaybackOutcome.NoCopyAvailable([$"{copy.Member}: {u.Status} ({u.Reason})"]),
@@ -164,51 +170,22 @@ public sealed class CirclePlayback
         };
     }
 
+    /// <summary>Points every segment line at this Home server, which relays it from the owner.</summary>
     private string Rewrite(string key, Member member, CopyOpen.Hls hls)
     {
         var lines = hls.Playlist.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
         for (var i = 0; i < lines.Length; i++)
         {
-            var line = lines[i].Trim();
-            if (line.Length == 0 || line.StartsWith('#'))
+            var segment = lines[i].Trim();
+            if (segment.Length == 0 || segment.StartsWith('#'))
             {
                 continue;
             }
 
-            var absolute = new Uri(hls.PlaylistUrl, line);
-            var relative = member.BaseUrl.MakeRelativeUri(absolute).ToString();
-            var fileName = Uri.EscapeDataString(absolute.Segments[^1]); // ffmpeg's HLS reader wants a known extension
-            lines[i] = _links.Segment(key, fileName, member.Name, WithoutToken(relative));
+            var fileName = Uri.EscapeDataString(segment.Split('?')[0].Split('/')[^1]); // ffmpeg's HLS reader wants a known extension
+            lines[i] = _links.Segment(key, fileName, member.Name, segment);
         }
 
         return string.Join('\n', lines);
-    }
-
-    /// <summary>Drops ApiKey/api_key from a relative URL; the token is added back server-side.</summary>
-    internal static string WithoutToken(string relative)
-    {
-        var q = relative.IndexOf('?', StringComparison.Ordinal);
-        if (q < 0)
-        {
-            return relative;
-        }
-
-        var kept = relative[(q + 1)..].Split('&')
-            .Where(p => !p.StartsWith("ApiKey=", StringComparison.OrdinalIgnoreCase) && !p.StartsWith("api_key=", StringComparison.OrdinalIgnoreCase));
-        var query = string.Join('&', kept);
-        return query.Length == 0 ? relative[..q] : $"{relative[..q]}?{query}";
-    }
-
-    /// <summary>True when the path is a video path of that item, in plain or dashed id form, with no way out of it.</summary>
-    private static bool IsUnderItem(string path, string itemId)
-    {
-        var pathOnly = path.Split('?')[0];
-        var parts = pathOnly.Split('/');
-        if (parts.Length < 3 || !string.Equals(parts[0], "videos", StringComparison.OrdinalIgnoreCase) || parts.Any(p => p is ".." or ".") || pathOnly.Contains('%', StringComparison.Ordinal) || pathOnly.Contains('\\', StringComparison.Ordinal))
-        {
-            return false;
-        }
-
-        return string.Equals(parts[1].Replace("-", string.Empty, StringComparison.Ordinal), itemId.Replace("-", string.Empty, StringComparison.Ordinal), StringComparison.OrdinalIgnoreCase);
     }
 }

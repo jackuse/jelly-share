@@ -1,0 +1,14 @@
+{
+  "Request": "GET /System/Info/Public",
+  "Status": 200,
+  "ContentType": "application/json",
+  "Body": {
+    "LocalAddress": "http://10.89.0.16:8096",
+    "ServerName": "9f3c7232cd5e",
+    "Version": "12.4.0",
+    "ProductName": "Jellyfin Server",
+    "OperatingSystem": "",
+    "Id": "514249b4427940f1a96490a7f961abed",
+    "StartupWizardCompleted": true
+  }
+}

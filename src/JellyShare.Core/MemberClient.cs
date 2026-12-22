@@ -87,14 +87,7 @@ public sealed class MemberClient : ICatalogSource, ICopyStreams, IMarkerSource
             var me = await GetAsync<ItemDto>(member.BaseUrl, "Users/Me", member.Token, ct).ConfigureAwait(false);
             var cap = me.Policy?.RemoteClientBitrateLimit is > 0 ? me.Policy.RemoteClientBitrateLimit : null;
 
-            using var infoReq = new HttpRequestMessage(HttpMethod.Post, new Uri(member.BaseUrl, $"Items/{itemId}/PlaybackInfo?userId={me.Id}"))
-            {
-                Content = JsonContent.Create(new { DeviceProfile = RelayProfile, MaxStreamingBitrate = cap ?? NoBitrateLimit, AutoOpenLiveStream = false, MediaSourceId = mediaSourceId }, options: PascalCase),
-            };
-            infoReq.Headers.Authorization = Auth(member.Token);
-            using var infoRes = await _http.SendAsync(infoReq, ct).ConfigureAwait(false);
-            infoRes.EnsureSuccessStatusCode();
-            var info = await infoRes.Content.ReadFromJsonAsync<PlaybackInfoDto>(ct).ConfigureAwait(false);
+            var info = await PlaybackInfoAsync(member, itemId, me.Id, cap, mediaSourceId, ct).ConfigureAwait(false);
             // Several versions of one title (4K and 1080p files): Jellyfin lists the best first. Take the first the owner
             // sends as is, so a version under the cap plays raw instead of transcoding a bigger one.
             // A chosen version is that file or nothing.
@@ -109,6 +102,12 @@ public sealed class MemberClient : ICatalogSource, ICopyStreams, IMarkerSource
                 return await StreamAsync(new Uri(member.BaseUrl, $"Videos/{itemId}/stream?static=true&mediaSourceId={source.Id}&ApiKey={member.Token}"), range, ct).ConfigureAwait(false);
             }
 
+            if (mediaSourceId is null)
+            {
+                // Over the cap: ask again for that file, since only with its id does the owner take "no subtitle".
+                source = (await PlaybackInfoAsync(member, itemId, me.Id, cap, source.Id, ct).ConfigureAwait(false))?.MediaSources.FirstOrDefault(s => s.Id == source.Id) ?? source;
+            }
+
             if (source.TranscodingUrl is not { } master)
             {
                 return new CopyOpen.Unavailable(MemberStatus.Offline, "owner offers neither the file nor a transcode");
@@ -120,7 +119,7 @@ public sealed class MemberClient : ICatalogSource, ICopyStreams, IMarkerSource
             var variant = masterBody.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0 && !l.StartsWith('#'))
                           ?? throw new InvalidOperationException("Empty master playlist");
             var variantUrl = new Uri(masterUrl, WithToken(variant, member.Token));
-            return new CopyOpen.Hls(await GetTextAsync(variantUrl, member.Token, ct).ConfigureAwait(false), variantUrl);
+            return new CopyOpen.Hls(SegmentReferences(member, await GetTextAsync(variantUrl, member.Token, ct).ConfigureAwait(false), variantUrl));
         }
         catch (HttpRequestException ex) when (ex.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
         {
@@ -130,6 +129,26 @@ public sealed class MemberClient : ICatalogSource, ICopyStreams, IMarkerSource
         {
             return new CopyOpen.Unavailable(MemberStatus.Offline, ex.Message);
         }
+    }
+
+    /// <summary>
+    /// Asks the owner how it would send the item under the cap. With a file's id, it answers for that file and plays it
+    /// with no subtitle: left out, the owner picks its default one and, over the cap, burns it into the transcode, while
+    /// the viewer's server handles subtitles itself (copied files, or inside the raw file). Jellyfin ignores
+    /// SubtitleStreamIndex without the MediaSourceId (MediaInfoHelper.SetDeviceSpecificData).
+    /// </summary>
+    private async Task<PlaybackInfoDto?> PlaybackInfoAsync(Member member, string itemId, string userId, long? cap, string? mediaSourceId, CancellationToken ct)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Post, new Uri(member.BaseUrl, $"Items/{itemId}/PlaybackInfo?userId={userId}"))
+        {
+            Content = JsonContent.Create(
+                new { DeviceProfile = RelayProfile, MaxStreamingBitrate = cap ?? NoBitrateLimit, AutoOpenLiveStream = false, MediaSourceId = mediaSourceId, SubtitleStreamIndex = mediaSourceId is null ? (int?)null : -1 },
+                options: PascalCase),
+        };
+        req.Headers.Authorization = Auth(member.Token);
+        using var res = await _http.SendAsync(req, ct).ConfigureAwait(false);
+        res.EnsureSuccessStatusCode();
+        return await res.Content.ReadFromJsonAsync<PlaybackInfoDto>(ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -161,16 +180,64 @@ public sealed class MemberClient : ICatalogSource, ICopyStreams, IMarkerSource
         }
     }
 
-    public async Task<CopyOpen> OpenPathAsync(Member member, string path, string? range, CancellationToken ct)
+    public async Task<CopyOpen> OpenSegmentAsync(Member member, string segment, string? range, CancellationToken ct)
     {
         try
         {
-            return await StreamAsync(new Uri(member.BaseUrl, WithToken(path, member.Token)), range, ct).ConfigureAwait(false);
+            return await StreamAsync(new Uri(member.BaseUrl, WithToken(segment, member.Token)), range, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested && ex is HttpRequestException or TaskCanceledException or UriFormatException)
         {
             return new CopyOpen.Unavailable(MemberStatus.Offline, ex.Message);
         }
+    }
+
+    /// <summary>
+    /// Jellyfin serves an item's HLS segments under videos/{id}/, the id plain or dashed. Anything else (another item, a
+    /// way out of it, an escaped path) is not a segment of that item.
+    /// </summary>
+    public bool IsSegmentOf(string segment, string itemId)
+    {
+        var path = segment.Split('?')[0];
+        var parts = path.Split('/');
+        if (parts.Length < 3 || !string.Equals(parts[0], "videos", StringComparison.OrdinalIgnoreCase) || parts.Any(p => p is ".." or ".")
+            || path.Contains('%', StringComparison.Ordinal) || path.Contains('\\', StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        return string.Equals(parts[1].Replace("-", string.Empty, StringComparison.Ordinal), itemId.Replace("-", string.Empty, StringComparison.Ordinal), StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Turns every segment line of a variant playlist into a token-free path on the owner's server.</summary>
+    private static string SegmentReferences(Member member, string playlist, Uri playlistUrl)
+    {
+        var lines = playlist.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var line = lines[i].Trim();
+            if (line.Length > 0 && !line.StartsWith('#'))
+            {
+                lines[i] = WithoutToken(member.BaseUrl.MakeRelativeUri(new Uri(playlistUrl, line)).ToString());
+            }
+        }
+
+        return string.Join('\n', lines);
+    }
+
+    /// <summary>Drops ApiKey/api_key from a relative URL; the token is added back server-side.</summary>
+    private static string WithoutToken(string relative)
+    {
+        var q = relative.IndexOf('?', StringComparison.Ordinal);
+        if (q < 0)
+        {
+            return relative;
+        }
+
+        var kept = relative[(q + 1)..].Split('&')
+            .Where(p => !p.StartsWith("ApiKey=", StringComparison.OrdinalIgnoreCase) && !p.StartsWith("api_key=", StringComparison.OrdinalIgnoreCase));
+        var query = string.Join('&', kept);
+        return query.Length == 0 ? relative[..q] : $"{relative[..q]}?{query}";
     }
 
     private static string WithToken(string relative, string token) =>
