@@ -12,7 +12,87 @@ Most Circles do both, since sharing is meant to be reciprocal.
 ## Requirements
 
 - Jellyfin **12.4** or later on every Home server.
-- **Tailscale** on every Home server (not on TVs or phones). Each Member shares their server with the others using Tailscale node sharing.
+- **Tailscale** on every Home server (not on TVs or phones). Each Member shares their server with the others using Tailscale node sharing. See [Tailscale setup](#tailscale-setup).
+
+## Tailscale setup
+
+The goal: each Member reaches the other Members' Jellyfin on port 8096, and nothing else of their homelab.
+
+**Never invite a friend as a user of your tailnet.** Tailscale's default policy allows everyone to reach everything (`"*" → "*:*"`), so an invited user would see your whole homelab.
+
+### Option A: one tailnet each, share the Jellyfin node (recommended)
+
+Each Member has their own Tailscale account (the free plan is enough) and shares only their Jellyfin node with the others.
+
+What node sharing gives you on its own ([Tailscale: sharing](https://tailscale.com/kb/1084/sharing)):
+
+- The friend sees the shared node only, not the rest of your tailnet.
+- A shared node is quarantined in the recipient's tailnet: it receives connections but cannot start any. Your server cannot reach anything on their side, and the other way round.
+- A shared node does not advertise its subnet routes: a LAN behind your subnet router stays out of reach. Do not tick **Allow use as an exit node** on the Jellyfin node: a shared exit node is exposed to the other tailnet.
+
+That is why sharing is **reciprocal**: A shares their server with B, B shares theirs with A, and each viewer's server opens the connection to the owner's server.
+
+**1. Give Jellyfin a node of its own, logged in as you.** Sharing shares a whole node, every port included. If Tailscale runs on the Docker or Proxmox host that also runs your other services, the friend can reach all their ports. Run Tailscale in a sidecar container that only Jellyfin uses (a dedicated LXC or VM works too).
+
+This node must **not be tagged**. Only users accept shares, and tagged machines cannot reach a node shared from another tailnet; the same node is both your shared server and the one that reaches your friends' servers. Make an auth key **without tags** (the node then belongs to you), and once the node is up, turn off **key expiry** for it in **Admin console → Machines**, or it logs out after a few months.
+
+```yaml
+services:
+  ts-jellyfin:
+    image: tailscale/tailscale
+    hostname: jellyfin-alice
+    environment:
+      - TS_AUTHKEY=tskey-auth-...   # a key made by you, without tags
+      - TS_STATE_DIR=/var/lib/tailscale
+      - TS_USERSPACE=false          # kernel networking, so Jellyfin gets the Tailscale interface
+    volumes: [./ts-state:/var/lib/tailscale]
+    devices: [/dev/net/tun]
+    cap_add: [net_admin, net_raw]
+    restart: unless-stopped
+  jellyfin:
+    image: jellyfin/jellyfin
+    network_mode: service:ts-jellyfin   # Jellyfin uses the sidecar's network
+    # ... your usual volumes
+```
+
+**2. Allow port 8096 only.** Connections to a shared node follow the policy of the tailnet that owns it, and the default policy lets everything through, shared users included. Users who accepted one of your shares are `autogroup:shared`. In **Admin console → Access controls**, replace the allow-all rule with the following, using your Jellyfin node's `100.x.y.z` address:
+
+```jsonc
+{
+  "hosts": { "jellyfin": "100.x.y.z" },
+  "grants": [
+    // You, on all your devices
+    { "src": ["autogroup:member"], "dst": ["*"], "ip": ["*"] },
+    // Circle Members: your Jellyfin only, port 8096 only
+    { "src": ["autogroup:shared"], "dst": ["jellyfin"], "ip": ["tcp:8096"] }
+  ]
+}
+```
+
+Every Member puts the same policy in their own tailnet: that is what protects their homelab from you.
+
+**3. Share.** In **Admin console → Machines**, open the menu of your Jellyfin node, choose **Share**, then **Share by email** or **Copy invite link** (an invite expires after 30 days). Each friend accepts it while logged in to the account that owns their Jellyfin node. They do the same for you. A shared node is reached by its full name, for example `http://jellyfin-paul.<their-tailnet>.ts.net:8096`; the short name `jellyfin-paul` does not work. Its `100.x.y.z` address works too.
+
+To remove a Member, revoke their share in **Admin console → Machines**.
+
+### Option B: one tailnet for the whole Circle
+
+If you prefer to keep everything on one account:
+
+- Do not invite the friends as users. Add `"tagOwners": { "tag:jellyfin": ["autogroup:admin"] }` to your policy, then give each friend an auth key tagged `tag:jellyfin` for their Jellyfin sidecar (same compose file as above). Their node joins your tailnet as a tagged machine, with no key expiry, and they get no access to your console.
+- Policy: keep your `autogroup:member` grant, and add `{ "src": ["tag:jellyfin"], "dst": ["tag:jellyfin"], "ip": ["tcp:8096"] }`.
+
+The drawbacks: you administer their nodes, and as the admin you could change the policy and reach them, so they must trust you. A `tailscaled` belongs to one tailnet only, so a friend whose homelab already uses their own tailnet needs the sidecar anyway. To remove a Member, delete their node in **Admin console → Machines**; revoking the auth key alone does not disconnect a node that already joined.
+
+### Check the isolation
+
+From a friend's server, before sending the Circle accounts:
+
+```bash
+curl http://jellyfin-alice.<your-tailnet>.ts.net:8096/System/Info/Public   # answers
+nc -zv -w3 jellyfin-alice.<your-tailnet>.ts.net 22                          # fails
+tailscale ping <100.x address of another of your machines>                 # finds nothing
+```
 
 ## 1. Install the plugin (viewer side)
 
@@ -53,7 +133,7 @@ For every other Member, create a restricted user on your server in **Dashboard �
 - **Maximum active sessions**: this does not limit how many titles the friend plays at once. Their server uses one session for all its streams. The bitrate cap is what limits your upload.
 - Turn off deleting, downloading and anything else this friend does not need.
 
-Then share your server with that friend on Tailscale (node sharing). Send them its Tailscale address, for example `http://yourserver.tailnet.ts.net:8096`, and the Circle account's user name and password.
+Then share your server with that friend on Tailscale (node sharing, see [Tailscale setup](#tailscale-setup)). Send them its Tailscale address, for example `http://yourserver.tailnet.ts.net:8096`, and the Circle account's user name and password.
 
 Never give a friend an admin account or an API key.
 
