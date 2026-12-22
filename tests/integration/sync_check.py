@@ -576,6 +576,39 @@ back = settled(lambda f: len(f) == 1 and "Renamed" not in f[0]["Path"])
 check(len(back) == 1 and "Renamed" not in back[0]["Path"] and back[0]["UserData"].get("IsFavorite"),
       f"renamed back, it still has the watch state ({[(b['Path'][-50:], b['UserData'].get('IsFavorite')) for b in back]})")
 
+# ---- No trickplay images for Remote titles ------------------------------------------------------
+# Jellyfin skips .strm items when it makes trickplay images (video.IsShortcut in TrickplayManager). If a version stopped
+# skipping them, every viewer's server would read whole files from the owners. A's own Sintel is the control: with the
+# same settings it gets its images, so the check cannot pass because nothing ran. Sintel lasts 5 s, so the interval is
+# set to 1 s for the check. (Chapter images rely on the same skip in ChapterManager, but this media gives no control:
+# extracting Sintel's chapter images fails.)
+def trickplay(on, interval):
+    for f in call(A, "GET", "/Library/VirtualFolders", token=ta):
+        options = f["LibraryOptions"]
+        options["EnableTrickplayImageExtraction"] = on
+        call(A, "POST", "/Library/VirtualFolders/LibraryOptions", {"Id": f["ItemId"], "LibraryOptions": options}, token=ta, raw=True)
+    config = call(A, "GET", "/System/Configuration", token=ta)
+    previous = config["TrickplayOptions"]["Interval"]
+    config["TrickplayOptions"]["Interval"] = interval
+    call(A, "POST", "/System/Configuration", config, token=ta, raw=True)
+    return previous
+previous_interval = trickplay(True, 1000)
+try:
+    tp = next(t for t in call(A, "GET", "/ScheduledTasks", token=ta) if t["Key"].lower() == "refreshtrickplayimages")
+    call(A, "POST", f"/ScheduledTasks/Running/{tp['Id']}", token=ta, raw=True)
+    time.sleep(1)
+    for _ in range(300):
+        if call(A, "GET", f"/ScheduledTasks/{tp['Id']}", token=ta)["State"] == "Idle":
+            break
+        time.sleep(1)
+    admin_id = [u for u in call(A, "GET", "/Users", token=ta) if u["Name"] == "admin"][0]["Id"]
+    made = {("/circle/" in i["Path"], i["Name"]): bool(i.get("Trickplay"))
+            for i in call(A, "GET", f"/Items?userId={admin_id}&recursive=true&includeItemTypes=Movie,Episode&fields=Trickplay,Path", token=ta)["Items"]}
+    check(made.get((False, "Sintel")) and any(remote for remote, _ in made) and not any(v for (remote, _), v in made.items() if remote),
+          f"no trickplay images for Remote titles, while A's own title gets them ({sorted((n, 'Remote' if r else 'own', v) for (r, n), v in made.items())})")
+finally:
+    trickplay(False, previous_interval)
+
 # ---- Jellyfin restarted in the middle of a Sync -------------------------------------------------
 expected = strm_list()
 call(A, "POST", f"/ScheduledTasks/Running/{task['Id']}", token=ta)

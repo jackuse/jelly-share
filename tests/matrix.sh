@@ -28,5 +28,6 @@ python3 -I "$ROOT/tests/contract/prepare.py" "$ROOT/spikes/01-forced-relay" \
   && "$ROOT/scripts/dotnet.sh" test tests/JellyShare.Core.Tests --filter "FullyQualifiedName~ContractTests" \
   || { echo "== HTTP contract FAILED on Jellyfin $TAG"; status=1; }
 
-[ "$status" = 0 ] && echo "== Jellyfin $TAG: ALL PASSED" || echo "== Jellyfin $TAG: FAILED"
+[ "$status" = 0 ] && echo "== Jellyfin $TAG: ALL PASSED" \
+  || echo "== Jellyfin $TAG: FAILED. docs/jellyfin-behaviours.md says which Jellyfin behaviour each failed check guards."
 exit "$status"
