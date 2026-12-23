@@ -147,6 +147,8 @@ Never give a friend an admin account or an API key.
 
 Open **Dashboard → Plugins → Jelly Share**. Like **Dashboard → Users**, the page shows one card per Member, with a status dot: green when online, orange when offline (their titles stay listed), red when access was revoked.
 
+The page is in English or French, following the display language chosen in Jellyfin (any other language gets English).
+
 ![Jelly Share page: a connected Member, a friend not connected yet, Sync now, and the playback address setting](images/page-list.png)
 
 Joining takes one half on each side: you **share** with your friend, and you **connect** to them. The halves can be done in any order, days apart, and neither of you needs the other to be there. For example:
@@ -227,5 +229,5 @@ Each Remote title is a `.strm` file holding an address of the plugin on your own
 - By default, the first entry of a title's version list plays: the plugin tries the friends' copies in alphabetical order of their names and plays the first that answers, and on that server the first file it can send under the bitrate cap. When a title has several files in the Circle, the other entries (for example *paul 4K*, *lea Full HD*) play that friend's file only: if that friend is offline, the play fails instead of switching. External subtitle files and intro and credits markers are those of the first entry; the other entries have only the subtitles inside their file.
 - A friend can't limit how many of their titles you play at once: only the bitrate cap protects their upload.
 - Tested on the web client and on Android TV. iOS, Kodi, Chromecast and DLNA are not checked yet.
-- The Jellyfin app for Android phones (seen with 2.7.3) can close when it starts a Remote title. Until this is fixed, try **Video player type → Web player** in the app's settings.
+- The Jellyfin app for Android phones (seen with 2.7.3) can close when it starts a Remote title. Tick **Make Circle titles play in the Android phone app** in the settings of the Jelly Share page. Your server then sends that app, and only that one, Remote titles as an HLS stream; it copies the video when the phone can read it, without re-encoding it. Choosing **Video player type → Web player** in the app's own settings may also help.
 - **Download** on a Remote title gives the small `.strm` file, not the video.

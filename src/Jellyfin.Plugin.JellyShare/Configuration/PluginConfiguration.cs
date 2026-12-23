@@ -27,6 +27,9 @@ public class PluginConfiguration : BasePluginConfiguration
     /// </summary>
     public string PlaybackBaseUrl { get; set; } = string.Empty;
 
+    /// <summary>Offer Remote titles as HLS to the Android phone app, which closes on what Jellyfin offers it otherwise (AndroidPhoneFilter).</summary>
+    public bool AndroidPhoneHls { get; set; }
+
     public string DeviceId { get; set; } = string.Empty;
 
     /// <summary>Secret carried by every Play URL (PlayLinks); generated on first load.</summary>

@@ -9,8 +9,10 @@
   Three views in one plugin page, styled like Dashboard > Users: the Member cards, one Member's detail, and the
   "Add a Member" wizard. Never write a dollar sign followed by a brace in this file: jellyfin-web treats it as a
   translation key and rewrites it before the script runs.
+  Every text here is English and is its own translation key: translate() looks it up in <language>.json next to this
+  file (an unknown one stays in English). FrenchTextTests fails when a text has no French.
 -->
-<div id="JellyShareConfigPage" data-role="page" class="page type-interior pluginConfigurationPage" data-require="emby-input,emby-button">
+<div id="JellyShareConfigPage" data-role="page" class="page type-interior pluginConfigurationPage" data-require="emby-input,emby-button,emby-checkbox">
     <style>
         #JellyShareConfigPage .js-view.hide { display: none; }
         #JellyShareConfigPage .js-cards { display: flex; flex-wrap: wrap; margin: 0 -0.6em; }
@@ -66,6 +68,10 @@
                         <div class="inputContainer">
                             <input is="emby-input" type="url" class="js-playback" label="Playback address" placeholder="Automatic" />
                             <div class="fieldDescription js-playback-help"></div>
+                        </div>
+                        <div class="checkboxContainer checkboxContainer-withDescription">
+                            <label class="emby-checkbox-label"><input is="emby-checkbox" type="checkbox" class="js-android" /><span>Make Circle titles play in the Android phone app</span></label>
+                            <div class="fieldDescription checkboxFieldDescription">Tick it if the Jellyfin app for Android closes when it starts a Circle title. Only that app is affected, from the next play on.</div>
                         </div>
                         <button is="emby-button" type="submit" class="raised button-submit block"><span>Save</span></button>
                         <div class="js-result" role="status"></div>
@@ -225,6 +231,44 @@
             let links = [];
             let current = null;
 
+            // ---- Languages: the page follows Jellyfin's display language ----
+            const translated = ['fr'];
+            let texts = {};
+            // tr('Hello {0}', name): the text in the page's language, with its values in place.
+            function tr(text, ...values) {
+                return (texts[text] || text).replace(/\{(\d)\}/g, (m, i) => (i in values ? values[i] : m));
+            }
+            // A sentence made by the server: finds the text it was made from, then translates the values too, since one
+            // can be a reason that is itself a sentence. The most precise text wins.
+            function trServer(sentence) {
+                if (!sentence || texts[sentence]) { return texts[sentence] || sentence; }
+                const fixed = t => t.replace(/\{\d\}/g, '').length;
+                for (const text of Object.keys(texts).filter(t => /\{\d\}/.test(t)).sort((a, b) => fixed(b) - fixed(a))) {
+                    const order = Array.from(text.matchAll(/\{(\d)\}/g), m => Number(m[1]));
+                    const found = sentence.match(new RegExp('^' + text.split(/\{\d\}/).map(p => p.replace(/[.*+?^$(){}|[\]\\]/g, '\\$&')).join('(.+?)') + '$'));
+                    if (found && fixed(text) > 8) {
+                        const values = [];
+                        order.forEach((n, i) => { values[n] = trServer(found[i + 1]); });
+                        return tr(text, ...values);
+                    }
+                }
+                return sentence;
+            }
+            // The texts written in the page itself: attributes, and elements holding text with at most <b> and <code> inside.
+            function translate() {
+                page.querySelectorAll('[label], [placeholder], [title]').forEach(el => ['label', 'placeholder', 'title'].forEach(a => {
+                    if (texts[el.getAttribute(a)]) { el.setAttribute(a, texts[el.getAttribute(a)]); }
+                }));
+                page.querySelectorAll('[data-role="content"] *').forEach(el => {
+                    const text = texts[el.innerHTML.trim()];
+                    if (text) { el.innerHTML = text; }
+                });
+            }
+            const language = (document.documentElement.lang || navigator.language || 'en').slice(0, 2).toLowerCase();
+            const ready = !translated.includes(language) ? Promise.resolve()
+                : fetch(ApiClient.getUrl('web/ConfigurationPage', { name: 'JellyShare.' + language + '.json' }))
+                    .then(res => res.json()).then(t => { texts = t; translate(); }).catch(() => { /* English, then */ });
+
             // Every call answers JSON except DELETE and Sync, which answer an empty body.
             const api = (method, path, body) => ApiClient.ajax({
                 type: method, url: ApiClient.getUrl(path), dataType: method === 'DELETE' || path === 'JellyShare/Sync' ? undefined : 'json',
@@ -234,23 +278,21 @@
             const loading = on => window.Dashboard && (on ? Dashboard.showLoadingMsg() : Dashboard.hideLoadingMsg());
 
             function ago(iso) {
-                if (!iso) { return 'never'; }
+                if (!iso) { return tr('never'); }
                 const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
-                if (s < 90) { return 'just now'; }
-                if (s < 5400) { return Math.round(s / 60) + ' minutes ago'; }
-                if (s < 129600) { return Math.round(s / 3600) + ' hours ago'; }
-                return Math.round(s / 86400) + ' days ago';
+                if (s < 90) { return tr('just now'); }
+                if (s < 5400) { return tr('{0} minutes ago', Math.round(s / 60)); }
+                if (s < 129600) { return tr('{0} hours ago', Math.round(s / 3600)); }
+                return tr('{0} days ago', Math.round(s / 86400));
             }
-            function mbps(bps) { return bps ? (bps / 1000000).toLocaleString(undefined, { maximumFractionDigits: 1 }) + ' Mbps' : 'none'; }
-            const labels = { Reachable: 'Online', Offline: 'Offline', Revoked: 'Access revoked', Unknown: 'Not synced yet' };
+            function mbps(bps) { return bps ? tr('{0} Mbps', (bps / 1000000).toLocaleString(language, { maximumFractionDigits: 1 })) : tr('none'); }
+            const label = st => ({ Reachable: tr('Online'), Offline: tr('Offline'), Revoked: tr('Access revoked'), Unknown: tr('Not synced yet') })[st];
+            const titles = n => (n === 1 ? tr('1 title') : tr('{0} titles', n));
             function statusOf(m) { return m.Status || 'Unknown'; }
             function statusLine(m) {
-                if (m.waiting) { return 'Not connected yet'; }
+                if (m.waiting) { return tr('Not connected yet'); }
                 const st = statusOf(m);
-                if (st === 'Reachable') { return 'Online · ' + m.Titles + ' titles'; }
-                if (st === 'Offline') { return 'Offline · ' + m.Titles + ' titles'; }
-                if (st === 'Revoked') { return 'Access revoked'; }
-                return 'Not synced yet';
+                return st === 'Reachable' || st === 'Offline' ? label(st) + ' · ' + titles(m.Titles) : label(st);
             }
             function statusNode(st, text) {
                 const span = document.createElement('span');
@@ -289,7 +331,7 @@
                 img.appendChild(icon);
                 const badge = document.createElement('span');
                 badge.className = 'js-badge js-' + st;
-                badge.title = labels[st];
+                badge.title = label(st);
                 img.appendChild(badge);
                 content.appendChild(img);
                 scal.appendChild(pad);
@@ -307,7 +349,7 @@
                 if (!m.waiting && !isShared(m.Name)) { // its own line: a card is too narrow for both
                     const half = document.createElement('div');
                     half.className = 'cardText cardText-secondary';
-                    half.textContent = 'Not shared back';
+                    half.textContent = tr('Not shared back');
                     footer.appendChild(half);
                 }
                 box.appendChild(scal);
@@ -320,7 +362,7 @@
             // A friend we shared with who is not a Member yet: same card, opening the other half of the wizard.
             function waitingCard(link, index) {
                 const el = card({ Name: link.Friend, waiting: true }, index);
-                el.querySelector('.js-badge').title = 'Waiting for you to connect';
+                el.querySelector('.js-badge').title = tr('Waiting for you to connect');
                 return el;
             }
             function isShared(name) { return links.some(l => l.Friend === name && l.Shared); }
@@ -335,12 +377,13 @@
             }
 
             function renderSettings(s) {
-                q('.js-summary').textContent = s.LastSync
-                    ? 'Last Sync ' + ago(s.LastSync) + ' · ' + s.RemoteTitles + ' Remote titles' + (s.SyncRunning ? ' · Sync running…' : '')
-                    : (s.SyncRunning ? 'Sync running…' : 'No Sync yet.');
+                q('.js-summary').textContent = !s.LastSync ? (s.SyncRunning ? tr('Sync running…') : tr('No Sync yet.'))
+                    : tr('Last Sync {0}', ago(s.LastSync)) + ' · '
+                        + (s.RemoteTitles === 1 ? tr('1 Remote title') : tr('{0} Remote titles', s.RemoteTitles))
+                        + (s.SyncRunning ? ' · ' + tr('Sync running…') : '');
                 q('.js-playback').value = s.PlaybackBaseUrl || '';
-                q('.js-playback-help').textContent = 'How this server reaches itself, not its public address; written into every Circle title. '
-                    + 'Leave empty for automatic (now: ' + s.EffectivePlaybackBaseUrl + '). A change applies at the next Sync.';
+                q('.js-android').checked = s.AndroidPhoneHls;
+                q('.js-playback-help').textContent = tr('How this server reaches itself, not its public address; written into every Circle title. Leave empty for automatic (now: {0}). A change applies at the next Sync.', s.EffectivePlaybackBaseUrl);
             }
 
             function load() {
@@ -361,21 +404,22 @@
                 q('.js-d-name').textContent = m.Name;
                 const status = q('.js-d-status');
                 status.textContent = '';
-                status.appendChild(statusNode(st, labels[st] + (m.Reason ? ' (' + m.Reason + ')' : '')));
+                status.appendChild(statusNode(st, label(st) + (m.Reason ? ' (' + trServer(m.Reason) + ')' : '')));
                 q('.js-d-titles').textContent = m.Titles == null ? '—' : String(m.Titles);
                 // Titles with no TMDB/IMDB/TVDB id on the owner's server are left out: name a few so the owner can fix them.
                 const unid = m.Unidentified || 0;
                 q('.js-d-unid-label').classList.toggle('hide', unid === 0);
                 q('.js-d-unid').classList.toggle('hide', unid === 0);
                 const names = m.UnidentifiedNames || [];
-                q('.js-d-unid').textContent = unid === 0 ? '' : unid + (unid === 1 ? ' title' : ' titles')
-                    + ' with no TMDB, IMDB or TVDB id on their server: ' + names.join(', ')
-                    + (unid > names.length ? ', …' : '') + '. Identify them there to share them.';
+                const some = names.join(', ') + (unid > names.length ? ', …' : '');
+                q('.js-d-unid').textContent = unid === 0 ? ''
+                    : unid === 1 ? tr('1 title with no TMDB, IMDB or TVDB id on their server: {0}. Identify it there to share it.', some)
+                        : tr('{0} titles with no TMDB, IMDB or TVDB id on their server: {1}. Identify them there to share them.', unid, some);
                 q('.js-d-cap').textContent = m.Status ? mbps(m.BitrateCap) : '—';
                 q('.js-d-seen').textContent = ago(m.LastReachable);
                 q('.js-d-url').textContent = m.BaseUrl;
                 q('.js-d-user').textContent = m.UserName;
-                q('.js-d-shared').textContent = isShared(m.Name) ? 'Shared with them' : 'Not shared with them';
+                q('.js-d-shared').textContent = isShared(m.Name) ? tr('Shared with them') : tr('Not shared with them');
                 q('.js-share').classList.toggle('hide', isShared(m.Name));
                 q('.js-m-url').value = m.BaseUrl;
                 q('.js-r-user').value = m.UserName;
@@ -412,7 +456,7 @@
             page.querySelectorAll('.js-back').forEach(b => b.addEventListener('click', backToList));
             // The reason the server gave: a JSON string from our own API; an HTML error page says nothing useful.
             const errorText = err => (err && err.text ? err.text() : Promise.resolve('')).then(t => {
-                try { const v = JSON.parse(t); return typeof v === 'string' ? v : ''; } catch (e) { return /^\s*</.test(t) ? '' : t; }
+                try { const v = JSON.parse(t); return typeof v === 'string' ? trServer(v) : ''; } catch (e) { return /^\s*</.test(t) ? '' : trServer(t); }
             }, () => '');
             // Says what became of a form, under its button, and leaves it there: Jellyfin's own notice is gone in seconds.
             function report(form, busy, call, done, failed) {
@@ -455,12 +499,12 @@
                 q('.js-w-next3').classList.add('hide');
                 q('.js-w-finish').classList.add('hide');
                 const libs = q('.js-w-libs');
-                libs.textContent = 'Loading your libraries…';
+                libs.textContent = tr('Loading your libraries…');
                 api('GET', 'JellyShare/Wizard/Libraries').then(list => {
                     libs.textContent = '';
                     const title = document.createElement('h3');
                     title.className = 'checkboxListLabel';
-                    title.textContent = 'Libraries to share';
+                    title.textContent = tr('Libraries to share');
                     libs.appendChild(title);
                     list.forEach(l => {
                         const label = document.createElement('label');
@@ -477,7 +521,7 @@
                         label.appendChild(text);
                         libs.appendChild(label);
                     });
-                }, () => { libs.textContent = 'Could not list your libraries.'; });
+                }, () => { libs.textContent = tr('Could not list your libraries.'); });
                 step(first);
                 show('add');
             }
@@ -487,12 +531,12 @@
             q('.js-share').addEventListener('click', () => startWizard(1, current));
             q('.js-connect').addEventListener('click', () => startWizard(2, waitingFor));
             q('.js-newpw').addEventListener('click', () => {
-                if (!window.confirm('Make a new password for ' + waitingFor + '? The old one stops working.')) { return; }
+                if (!window.confirm(tr('Make a new password for {0}? The old one stops working.', waitingFor))) { return; }
                 api('POST', 'JellyShare/Wizard/CircleAccount/Password', { Name: waitingFor }).then(a => {
                     q('.js-p-user').textContent = a.UserName;
                     q('.js-p-pw').textContent = a.Password;
                     q('.js-p-account').classList.remove('hide');
-                }, err => errorText(err).then(t => alertMsg(t || 'Could not change the password.')));
+                }, err => errorText(err).then(t => alertMsg(t || tr('Could not change the password.'))));
             });
 
             q('.js-w1').addEventListener('submit', e => {
@@ -505,12 +549,12 @@
                     .then(a => {
                         q('.js-w-user').textContent = a.UserName;
                         q('.js-w-pw').textContent = a.Password;
-                        q('.js-w-shares').textContent = a.Libraries + (a.Libraries === 1 ? ' library' : ' libraries') + ', bitrate cap ' + mbps(a.BitrateCap);
+                        q('.js-w-shares').textContent = a.Libraries === 1 ? tr('1 library, bitrate cap {0}', mbps(a.BitrateCap)) : tr('{0} libraries, bitrate cap {1}', a.Libraries, mbps(a.BitrateCap));
                         q('.js-w1').classList.add('hide');
                         q('.js-w-account').classList.remove('hide');
                         q('.js-w-friend').value = wizard.name;
                         return load();
-                    }, err => errorText(err).then(t => alertMsg(t || 'Could not create the Circle account.')));
+                    }, err => errorText(err).then(t => alertMsg(t || tr('Could not create the Circle account.'))));
             });
             q('.js-w-next1').addEventListener('click', () => step(2));
             q('.js-w-later').addEventListener('click', backToList);
@@ -522,97 +566,97 @@
                 const out = q('.js-w-found');
                 const url = q('.js-w-url').value.trim();
                 wizard.name = q('.js-w-friend').value.trim();
-                out.textContent = 'Checking…';
+                out.textContent = tr('Checking…');
                 q('.js-w-next3').classList.add('hide');
                 api('POST', 'JellyShare/Wizard/Probe', { BaseUrl: url }).then(r => {
                     out.textContent = '';
                     if (r.Answers) {
                         wizard.url = url;
-                        out.appendChild(statusNode('Reachable', 'Found ' + (r.ServerName || 'a Jellyfin server') + ', Jellyfin ' + r.Version + '.'));
+                        out.appendChild(statusNode('Reachable', tr('Found {0}, Jellyfin {1}.', r.ServerName || tr('a Jellyfin server'), r.Version)));
                         q('.js-w-next3').classList.remove('hide');
                     } else {
-                        out.appendChild(statusNode('Offline', 'No Jellyfin answers there (' + r.Reason + '). Check the port, that their server is on, and that you accepted their Tailscale share.'));
+                        out.appendChild(statusNode('Offline', tr('No Jellyfin answers there ({0}). Check the port, that their server is on, and that you accepted their Tailscale share.', trServer(r.Reason))));
                     }
-                }, err => errorText(err).then(t => { out.textContent = t || 'The check failed.'; }));
+                }, err => errorText(err).then(t => { out.textContent = t || tr('The check failed.'); }));
             });
             q('.js-w-next3').addEventListener('click', () => step(4));
 
             q('.js-w4').addEventListener('submit', e => {
                 e.preventDefault();
                 const out = q('.js-w-done');
-                out.textContent = 'Logging in…';
+                out.textContent = tr('Logging in…');
                 addMember(wizard.name, wizard.url, q('.js-w-auser').value.trim(), q('.js-w-apw').value)
                     .then(() => {
                         q('.js-w-apw').value = '';
-                        out.textContent = 'Logged in. Reading their titles…';
+                        out.textContent = tr('Logged in. Reading their titles…');
                         return api('POST', 'JellyShare/Members/' + encodeURIComponent(wizard.name) + '/Check');
                     })
                     .then(r => {
                         out.textContent = '';
                         out.appendChild(r.Status === 'Reachable'
-                            ? statusNode('Reachable', wizard.name + ' shares ' + r.Titles + ' titles with you, bitrate cap ' + mbps(r.BitrateCap) + '.'
-                                + (r.Titles === 0 ? ' None yet: ask them to tick their libraries in your Circle account.' : ''))
-                            : statusNode(r.Status, labels[r.Status] + (r.Reason ? ': ' + r.Reason : '')));
+                            ? statusNode('Reachable', r.Titles === 0 ? tr('{0} shares no title with you yet: ask them to tick their libraries in your Circle account.', wizard.name)
+                                : tr('{0} shares {1} with you, bitrate cap {2}.', wizard.name, titles(r.Titles), mbps(r.BitrateCap)))
+                            : statusNode(r.Status, label(r.Status) + (r.Reason ? ': ' + trServer(r.Reason) : '')));
                         q('.js-w-finish').classList.remove('hide');
                         return load();
-                    }, err => errorText(err).then(t => { out.textContent = t || 'Could not log in with this account. Check the user name and password your friend sent.'; }));
+                    }, err => errorText(err).then(t => { out.textContent = t || tr('Could not log in with this account. Check the user name and password your friend sent.'); }));
             });
             q('.js-w-finish').addEventListener('click', () => {
                 api('POST', 'JellyShare/Sync').then(() => {
                     backToList();
-                    alertMsg('Sync started. Their titles appear in the Circle libraries in a few minutes.');
+                    alertMsg(tr('Sync started. Their titles appear in the Circle libraries in a few minutes.'));
                     setTimeout(load, 3000);
-                }, () => alertMsg('Could not start the Sync.'));
+                }, () => alertMsg(tr('Could not start the Sync.')));
             });
 
             q('.js-relogin').addEventListener('submit', e => {
                 e.preventDefault();
                 const m = members.find(x => x.Name === current);
-                report('.js-relogin', 'Logging in…',
+                report('.js-relogin', tr('Logging in…'),
                     () => addMember(m.Name, m.BaseUrl, q('.js-r-user').value.trim(), q('.js-r-pw').value).then(load),
-                    'Logged in again. Press Sync now to bring their titles back.', 'Could not log in with this account.');
+                    tr('Logged in again. Press Sync now to bring their titles back.'), tr('Could not log in with this account.'));
             });
 
             q('.js-move').addEventListener('submit', e => {
                 e.preventDefault();
-                report('.js-move', 'Checking the address…',
+                report('.js-move', tr('Checking the address…'),
                     () => api('POST', 'JellyShare/Members/' + encodeURIComponent(current) + '/Address', { BaseUrl: q('.js-m-url').value.trim() }).then(load),
-                    'Address saved. Their titles keep playing from the new address.', 'Not saved: could not reach this Member at the new address.');
+                    tr('Address saved. Their titles keep playing from the new address.'), tr('Not saved: could not reach this Member at the new address.'));
             });
 
             q('.js-checknow').addEventListener('click', () => {
                 const out = q('.js-check');
-                out.textContent = 'Checking…';
+                out.textContent = tr('Checking…');
                 api('POST', 'JellyShare/Members/' + encodeURIComponent(current) + '/Check').then(r => {
                     out.textContent = '';
                     const text = r.Status === 'Reachable'
-                        ? 'Online now: ' + r.Titles + ' titles, bitrate cap ' + mbps(r.BitrateCap) + '.'
-                        : labels[r.Status] + ' now' + (r.Reason ? ': ' + r.Reason : '') + '.';
+                        ? tr('Online now: {0}, bitrate cap {1}.', titles(r.Titles), mbps(r.BitrateCap))
+                        : label(r.Status) + (r.Reason ? ': ' + trServer(r.Reason) : '') + '.';
                     out.appendChild(statusNode(r.Status, text));
-                }, () => { out.textContent = 'The check failed.'; });
+                }, () => { out.textContent = tr('The check failed.'); });
             });
 
             q('.js-remove').addEventListener('click', () => {
-                if (!window.confirm('Remove ' + current + ' from the Circle? Their titles disappear at the next Sync.' + (isShared(current) ? ' They can still read your server until you disable their account in Dashboard → Users.' : ''))) { return; }
+                if (!window.confirm(tr('Remove {0} from the Circle? Their titles disappear at the next Sync.', current) + (isShared(current) ? ' ' + tr('They can still read your server until you disable their account in Dashboard → Users.') : ''))) { return; }
                 api('DELETE', 'JellyShare/Members/' + encodeURIComponent(current)).then(() => { backToList(); return load(); })
-                    .catch(err => errorText(err).then(t => alertMsg(t || 'Could not remove this Member.')));
+                    .catch(err => errorText(err).then(t => alertMsg(t || tr('Could not remove this Member.'))));
             });
 
             q('.js-sync').addEventListener('click', () => {
                 api('POST', 'JellyShare/Sync').then(() => {
-                    alertMsg('Sync started. It takes a few seconds, then Jellyfin scans the Circle libraries.');
+                    alertMsg(tr('Sync started. It takes a few seconds, then Jellyfin scans the Circle libraries.'));
                     setTimeout(load, 3000);
-                }, () => alertMsg('Could not start the Sync.'));
+                }, () => alertMsg(tr('Could not start the Sync.')));
             });
 
             q('.js-settings').addEventListener('submit', e => {
                 e.preventDefault();
-                report('.js-settings', 'Checking the address…',
-                    () => api('POST', 'JellyShare/Settings', { PlaybackBaseUrl: q('.js-playback').value.trim() }).then(renderSettings),
-                    'Saved. Press Sync now to update the Circle titles.', 'Not saved: the playback address must be an http:// or https:// URL, or empty.');
+                report('.js-settings', tr('Checking the address…'),
+                    () => api('POST', 'JellyShare/Settings', { PlaybackBaseUrl: q('.js-playback').value.trim(), AndroidPhoneHls: q('.js-android').checked }).then(renderSettings),
+                    tr('Saved. If you changed the playback address, press Sync now to update the Circle titles.'), tr('Not saved: the playback address must be an http:// or https:// URL, or empty.'));
             });
 
-            page.addEventListener('pageshow', () => { backToList(); load().catch(() => { q('.js-summary').textContent = 'Could not load Jelly Share. Reload the page.'; }); });
+            page.addEventListener('pageshow', () => { backToList(); ready.then(load).catch(() => { q('.js-summary').textContent = tr('Could not load Jelly Share. Reload the page.'); }); });
         })();
     </script>
 </div>

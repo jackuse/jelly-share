@@ -3,12 +3,13 @@ update it to the next version and checks nothing the user set up is lost. Exits 
 
 argv: spike folder, repository URL as B sees it (.../manifest.json). The repository lists 0.1.0.0 and 0.2.0.0.
 """
-import os, shutil, subprocess, sys, time, urllib.parse
+import json, os, shutil, subprocess, sys, time, urllib.parse
 
 sys.path.insert(0, sys.argv[1])
 from setup import B, call, login, wait, PW  # spike helpers
 
 REPO = sys.argv[2]
+MANIFEST = os.path.join(os.environ["RELEASE_DIR"], "manifest.json")  # the file behind REPO
 GUID = "6b7f4a52-6d2c-4a8e-9d51-3c1f0e7b2a90"
 B_PLUGINS = os.path.join(sys.argv[1], "data/b/config/plugins")
 CONFIG_XML = os.path.join(B_PLUGINS, "configurations/Jellyfin.Plugin.JellyShare.xml")
@@ -50,6 +51,13 @@ try:
     listed = [v["version"] for v in pkg["versions"]] if pkg else []
     check(listed == ["0.2.0.0", "0.1.0.0"], f"catalog lists Jelly Share 0.2.0.0 and 0.1.0.0 from the repository ({listed})")
 
+    # Jellyfin runs Update Plugins by itself at every start: hide 0.2.0.0 until the update is what is being tested.
+    both = open(MANIFEST).read()
+    old = json.loads(both)
+    old[0]["versions"] = [v for v in old[0]["versions"] if v["version"] == "0.1.0.0"]
+    with open(MANIFEST, "w") as f:
+        json.dump(old, f)
+
     q = urllib.parse.urlencode({"assemblyGuid": GUID, "version": "0.1.0.0", "repositoryUrl": REPO})
     call(B, "POST", "/Packages/Installed/" + urllib.parse.quote("Jelly Share") + "?" + q, token=tok, raw=True)
     for _ in range(30):  # the install runs in the background
@@ -69,6 +77,8 @@ try:
     check(status == 200 and "<Token>" in before_xml and "<PlaySecret>" in before_xml, "0.1.0.0 keeps a Member and the settings")
 
     # Jellyfin's own "Update Plugins" task, as it runs every day on a user's server.
+    with open(MANIFEST, "w") as f:
+        f.write(both)
     run_task(tok, "PluginUpdates")
     tok = restart_b()
     check(versions(tok) == [("0.2.0.0", "Active")], f"the Update Plugins task moves it to 0.2.0.0, the only one Active ({versions(tok)})")

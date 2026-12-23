@@ -1,5 +1,6 @@
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Plugins;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Jellyfin.Plugin.JellyShare;
@@ -14,5 +15,6 @@ public sealed class PluginServices : IPluginServiceRegistrator
         serviceCollection.AddSingleton<DescribedTitles>();
         serviceCollection.AddSingleton<JellyfinHomeServer>();
         serviceCollection.AddSingleton<MediaBrowser.Controller.MediaSegments.IMediaSegmentProvider, CircleSegmentProvider>();
+        serviceCollection.Configure<MvcOptions>(options => options.Filters.Add<AndroidPhoneFilter>());
     }
 }

@@ -21,14 +21,16 @@ public class CircleController : ControllerBase
 
     /// <param name="PlaybackBaseUrl">Set by hand; empty means automatic.</param>
     /// <param name="EffectivePlaybackBaseUrl">The address in use.</param>
+    /// <param name="AndroidPhoneHls">Whether the Android phone app gets Remote titles as HLS.</param>
     public sealed record SettingsView(
         string PlaybackBaseUrl,
         string EffectivePlaybackBaseUrl,
+        bool AndroidPhoneHls,
         DateTimeOffset? LastSync,
         int RemoteTitles,
         bool SyncRunning);
 
-    public sealed record SettingsUpdate(string? PlaybackBaseUrl);
+    public sealed record SettingsUpdate(string? PlaybackBaseUrl, bool? AndroidPhoneHls = null);
 
     [HttpGet("Settings")]
     public ActionResult<SettingsView> GetSettings()
@@ -37,12 +39,16 @@ public class CircleController : ControllerBase
         return Ok(new SettingsView(
             _circle.Configuration.PlaybackBaseUrl,
             _circle.PlaybackBaseUrl(),
+            _circle.Configuration.AndroidPhoneHls,
             state.LastSync,
             state.RemoteTitles,
             SyncWorker?.State is TaskState.Running or TaskState.Cancelling));
     }
 
-    /// <summary>Changes the playback address, once it is known to work. The .strm files are rewritten at the next Sync.</summary>
+    /// <summary>
+    /// Changes the settings. The playback address only once it is known to work; the .strm files are rewritten at the next
+    /// Sync. The Android phones setting applies to the next play; left out, it stays as it is.
+    /// </summary>
     [HttpPost("Settings")]
     public async Task<ActionResult<SettingsView>> SaveSettings([FromBody] SettingsUpdate update, CancellationToken ct)
     {
@@ -58,6 +64,7 @@ public class CircleController : ControllerBase
         }
 
         _circle.Configuration.PlaybackBaseUrl = value;
+        _circle.Configuration.AndroidPhoneHls = update.AndroidPhoneHls ?? _circle.Configuration.AndroidPhoneHls;
         _circle.SaveConfiguration();
         return GetSettings();
     }

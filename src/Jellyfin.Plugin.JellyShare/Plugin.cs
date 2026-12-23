@@ -51,5 +51,10 @@ public class Plugin : BasePlugin<PluginConfiguration>, IHasWebPages
             Name = Name,
             EmbeddedResourcePath = $"{GetType().Namespace}.Configuration.configPage.html",
         },
+        new PluginPageInfo // the page's French texts, fetched by the page itself
+        {
+            Name = "JellyShare.fr.json",
+            EmbeddedResourcePath = $"{GetType().Namespace}.Configuration.fr.json",
+        },
     ];
 }

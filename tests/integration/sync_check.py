@@ -339,6 +339,45 @@ for bad, says in (("http://jelly-a:8096", "refused"), ("http://localhost:1", "ca
     status, _, body = call(A, "POST", "/JellyShare/Settings", {"PlaybackBaseUrl": bad}, token=ta, raw=True)
     check(status == 400 and says in body.decode(), f"settings refuse a playback address that cannot play: {bad} ({status}, {body.decode()[:60]})")
 check(call(A, "GET", "/JellyShare/Settings", token=ta)["PlaybackBaseUrl"] == "", "a refused playback address is not saved")
+
+# ---- The Android phone app: its player only takes HLS from the server, and it closes on anything else -----------
+tokens = {}
+def playback_as(client, item):
+    """What A offers a client that can play every file as is, under the name that client gives Jellyfin."""
+    phone = {"MaxStreamingBitrate": 120_000_000, "DirectPlayProfiles": [{"Type": "Video"}], "CodecProfiles": [], "ContainerProfiles": [], "SubtitleProfiles": [],
+             "TranscodingProfiles": [{"Type": "Video", "Container": "ts", "VideoCodec": "h264", "AudioCodec": "aac", "Protocol": "hls", "Context": "Streaming"}]}
+    auth = f'MediaBrowser Client="{client}", Device="phone", DeviceId="check-{client.replace(" ", "-")}", Version="2.7.3"'
+    def post(path, body, token=None):
+        req = urllib.request.Request(A + path, data=json.dumps(body).encode(), method="POST",
+                                     headers={"Content-Type": "application/json", "Authorization": auth + (f', Token="{token}"' if token else "")})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return json.load(r)
+    if client not in tokens:  # one login per device: a second one would revoke the token inside the first URL
+        tokens[client] = post("/Users/AuthenticateByName", {"Username": "admin", "Pw": PW})["AccessToken"]
+    return post(f"/Items/{item}/PlaybackInfo", {"DeviceProfile": phone}, tokens[client])["MediaSources"][0]
+PHONE = "Jellyfin for Android"
+everything = call(A, "GET", "/Items?recursive=true&includeItemTypes=Movie&fields=Path", token=ta)["Items"]
+remote = next(i["Id"] for i in everything if "/circle/" in i["Path"] and "Elephants Dream" in i["Name"])
+local = next(i["Id"] for i in everything if "/circle/" not in i["Path"])
+off = playback_as(PHONE, remote)
+check(call(A, "GET", "/JellyShare/Settings", token=ta)["AndroidPhoneHls"] is False and off["TranscodingSubProtocol"] == "http",
+      f"by default the Android phone app gets Jellyfin's own answer ({off['TranscodingSubProtocol']})")
+try:
+    call(A, "POST", "/JellyShare/Settings", {"PlaybackBaseUrl": "", "AndroidPhoneHls": True}, token=ta)
+    on, web, own = playback_as(PHONE, remote), playback_as("Jellyfin Web", remote), playback_as(PHONE, local)
+    check(on["TranscodingSubProtocol"] == "hls" and "master.m3u8" in on["TranscodingUrl"] and not on["SupportsDirectPlay"],
+          f"with the setting on, the Android phone app gets a Remote title as HLS ({on['TranscodingSubProtocol']})")
+    check(web["TranscodingSubProtocol"] == "http" and own["SupportsDirectPlay"], f"other apps and A's own titles are left alone ({web['TranscodingSubProtocol']}, {own['SupportsDirectPlay']})")
+    streamed = subprocess.run(["podman", "exec", "jelly-a", "sh", "-c",
+                               f"/usr/lib/jellyfin-ffmpeg/ffmpeg -v error -ss 3 -i 'http://localhost:8096{on['TranscodingUrl']}' -an -frames:v 5 -f framecrc - | grep -vc '^#'; "
+                               "grep -hoE -- '-codec:v:0 [a-z0-9]+' $(ls -t /config/log/FFmpeg* | head -1) | head -1"],
+                              capture_output=True, text=True, timeout=120).stdout.split("\n")
+    check(streamed[:2] == ["5", "-codec:v:0 copy"], f"that HLS stream plays from the middle, and A copies the video instead of re-encoding it ({streamed})")
+    call(A, "POST", "/JellyShare/Settings", {"PlaybackBaseUrl": ""}, token=ta)
+    check(call(A, "GET", "/JellyShare/Settings", token=ta)["AndroidPhoneHls"] is True, "saving another setting keeps this one")
+finally:
+    call(A, "POST", "/JellyShare/Settings", {"PlaybackBaseUrl": "", "AndroidPhoneHls": False}, token=ta)
+
 before = call(A, "GET", "/JellyShare/Settings", token=ta)["LastSync"]
 status, _, _ = call(A, "POST", "/JellyShare/Sync", token=ta, raw=True)
 for _ in range(30):
