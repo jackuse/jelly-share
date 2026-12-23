@@ -97,6 +97,26 @@ public class CircleAccountTests
     private static Task<ServerProbe> Probe(Func<HttpRequestMessage, HttpResponseMessage> answer) =>
         new MemberClient(new HttpClient(new Server(answer)), "dev").ProbeAsync(new Uri("http://paul:8096/"), CancellationToken.None);
 
+    private sealed class Silent : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+            throw new InvalidOperationException("never reached");
+        }
+    }
+
+    [Fact]
+    public async Task An_address_that_never_answers_is_given_up_with_a_reason()
+    {
+        var client = new MemberClient(new HttpClient(new Silent()), "dev") { ProbePatience = TimeSpan.FromMilliseconds(50) };
+
+        var probe = await client.ProbeAsync(new Uri("http://paul:8096/"), CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.False(probe.Answers);
+        Assert.StartsWith("no answer after", probe.Reason, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task A_jellyfin_at_the_address_gives_its_name_and_version()
     {

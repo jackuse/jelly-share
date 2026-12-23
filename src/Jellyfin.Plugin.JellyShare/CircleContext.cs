@@ -55,6 +55,30 @@ public sealed class CircleContext
         return PlaybackAddress.Resolve(Configuration.PlaybackBaseUrl, network.InternalHttpPort, network.BaseUrl);
     }
 
+    /// <summary>
+    /// Tries a playback address as Jellyfin's media pipeline would use it. Null when it works, else what is wrong: through
+    /// a reverse proxy the call no longer comes from this server itself, and every play would be refused.
+    /// </summary>
+    public async Task<string?> WhyNotPlaybackAddressAsync(string address, CancellationToken ct)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(TimeSpan.FromSeconds(10));
+        try
+        {
+            using var res = await _http.CreateClient().GetAsync(new PlayLinks(address, Configuration.PlaySecret).Try(), limit.Token).ConfigureAwait(false);
+            return (int)res.StatusCode switch
+            {
+                204 => null,
+                403 => "Playback would be refused at this address: it goes through a proxy or another machine. This is not your server's public address, only how it reaches itself. Leave it empty for automatic.",
+                var code => $"Jelly Share does not answer at this address (HTTP {code}). Leave it empty for automatic.",
+            };
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is HttpRequestException or OperationCanceledException)
+        {
+            return $"This server cannot reach itself at this address ({ex.Message}). Leave it empty for automatic.";
+        }
+    }
+
     /// <summary>Builds and checks the Play URLs of this install.</summary>
     public PlayLinks PlayLinks() => new(PlaybackBaseUrl(), Configuration.PlaySecret);
 }

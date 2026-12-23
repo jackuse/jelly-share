@@ -42,14 +42,19 @@ public class CircleController : ControllerBase
             SyncWorker?.State is TaskState.Running or TaskState.Cancelling));
     }
 
-    /// <summary>Changes the playback address. The .strm files are rewritten at the next Sync.</summary>
+    /// <summary>Changes the playback address, once it is known to work. The .strm files are rewritten at the next Sync.</summary>
     [HttpPost("Settings")]
-    public ActionResult<SettingsView> SaveSettings([FromBody] SettingsUpdate update)
+    public async Task<ActionResult<SettingsView>> SaveSettings([FromBody] SettingsUpdate update, CancellationToken ct)
     {
         var value = (update.PlaybackBaseUrl ?? string.Empty).Trim();
         if (value.Length > 0 && !(Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https"))
         {
             return BadRequest("The playback address must be an http:// or https:// URL, or empty for automatic.");
+        }
+
+        if (value.Length > 0 && await _circle.WhyNotPlaybackAddressAsync(value, ct).ConfigureAwait(false) is { } reason)
+        {
+            return BadRequest(reason);
         }
 
         _circle.Configuration.PlaybackBaseUrl = value;

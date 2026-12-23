@@ -10,6 +10,9 @@ public static class CopyIndex
 {
     private const string FileName = "index.json";
 
+    /// <summary>When a Sync last wrote the index; changes whenever its content may have.</summary>
+    public static DateTime WrittenAt(string dataFolder) => File.GetLastWriteTimeUtc(Path.Combine(dataFolder, FileName));
+
     public static void Write(string dataFolder, IReadOnlyList<RemoteTitle> plan)
     {
         Directory.CreateDirectory(dataFolder);

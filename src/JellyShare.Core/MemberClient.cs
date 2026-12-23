@@ -11,7 +11,7 @@ namespace JellyShare.Core;
 public sealed record CircleSession(string Token, string UserId);
 
 /// <summary>Talks to another Member's Home server through the Jellyfin REST API, as their Circle account.</summary>
-public sealed class MemberClient : ICatalogSource, ICopyStreams, IMarkerSource
+public sealed class MemberClient : ICatalogSource, ICopyStreams, IMarkerSource, IMediaReader
 {
     private const int PageSize = 500;
     private readonly HttpClient _http;
@@ -22,6 +22,9 @@ public sealed class MemberClient : ICatalogSource, ICopyStreams, IMarkerSource
         _http = http;
         _deviceId = deviceId;
     }
+
+    /// <summary>How long an address may stay silent before <see cref="ProbeAsync"/> gives up: someone is waiting on the page.</summary>
+    public TimeSpan ProbePatience { get; init; } = TimeSpan.FromSeconds(10);
 
     /// <summary>Exchanges Circle account credentials for a token. The password is not kept.</summary>
     public async Task<CircleSession> AuthenticateAsync(Uri baseUrl, string userName, string password, CancellationToken ct)
@@ -38,15 +41,21 @@ public sealed class MemberClient : ICatalogSource, ICopyStreams, IMarkerSource
         return new CircleSession(body.AccessToken, body.User.Id);
     }
 
-    /// <summary>Says whether a Jellyfin answers at a friend's address, without logging in (the wizard's address check).</summary>
+    /// <summary>Says whether a Jellyfin answers at a friend's address, without logging in.</summary>
     public async Task<ServerProbe> ProbeAsync(Uri baseUrl, CancellationToken ct)
     {
+        using var patience = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        patience.CancelAfter(ProbePatience);
         try
         {
-            var info = await GetAsync<PublicInfoDto>(baseUrl, "System/Info/Public", null, ct).ConfigureAwait(false);
+            var info = await GetAsync<PublicInfoDto>(baseUrl, "System/Info/Public", null, patience.Token).ConfigureAwait(false);
             return info.Version is { Length: > 0 }
                 ? new ServerProbe(true, info.ServerName, info.Version, null)
                 : new ServerProbe(false, null, null, "something answers there, but not a Jellyfin");
+        }
+        catch (OperationCanceledException) when (patience.IsCancellationRequested && !ct.IsCancellationRequested)
+        {
+            return new ServerProbe(false, null, null, string.Create(CultureInfo.InvariantCulture, $"no answer after {ProbePatience.TotalSeconds:0.#} seconds"));
         }
         catch (Exception ex) when (!ct.IsCancellationRequested && ex is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException or NotSupportedException)
         {
@@ -88,14 +97,7 @@ public sealed class MemberClient : ICatalogSource, ICopyStreams, IMarkerSource
             var cap = me.Policy?.RemoteClientBitrateLimit is > 0 ? me.Policy.RemoteClientBitrateLimit : null;
 
             var info = await PlaybackInfoAsync(member, itemId, me.Id, cap, mediaSourceId, ct).ConfigureAwait(false);
-            // Several versions of one title (4K and 1080p files): Jellyfin lists the best first. Take the first the owner
-            // sends as is, so a version under the cap plays raw instead of transcoding a bigger one.
-            // A chosen version is that file or nothing.
-            var source = mediaSourceId is not null
-                ? info?.MediaSources.FirstOrDefault(s => s.Id == mediaSourceId) ?? throw new InvalidOperationException("The owner no longer has this version")
-                : info?.MediaSources.FirstOrDefault(s => s.SupportsDirectStream || s.SupportsDirectPlay)
-                  ?? info?.MediaSources.FirstOrDefault()
-                  ?? throw new InvalidOperationException("No media source");
+            var source = ChooseSource(info, mediaSourceId);
 
             if (source.SupportsDirectStream || source.SupportsDirectPlay)
             {
@@ -128,6 +130,51 @@ public sealed class MemberClient : ICatalogSource, ICopyStreams, IMarkerSource
         catch (Exception ex) when (!ct.IsCancellationRequested && ex is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException or NotSupportedException)
         {
             return new CopyOpen.Unavailable(MemberStatus.Offline, ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// Several versions of one title (4K and 1080p files): Jellyfin lists the best first. Takes the first the owner sends
+    /// as is, so a version under the cap plays raw instead of transcoding a bigger one. A chosen version is that file or
+    /// nothing.
+    /// </summary>
+    private static MediaSourceDto ChooseSource(PlaybackInfoDto? info, string? mediaSourceId) =>
+        mediaSourceId is not null
+            ? info?.MediaSources.FirstOrDefault(s => s.Id == mediaSourceId) ?? throw new InvalidOperationException("The owner no longer has this version")
+            : info?.MediaSources.FirstOrDefault(s => s.SupportsDirectStream || s.SupportsDirectPlay)
+              ?? info?.MediaSources.FirstOrDefault()
+              ?? throw new InvalidOperationException("No media source");
+
+    /// <summary>Describes the file that <see cref="OpenAsync"/> would play, without opening it.</summary>
+    public async Task<OwnerMedia?> ReadMediaAsync(Member member, string itemId, CancellationToken ct, string? mediaSourceId = null)
+    {
+        try
+        {
+            var me = await GetAsync<ItemDto>(member.BaseUrl, "Users/Me", member.Token, ct).ConfigureAwait(false);
+            var cap = me.Policy?.RemoteClientBitrateLimit is > 0 ? me.Policy.RemoteClientBitrateLimit : null;
+            var source = ChooseSource(await PlaybackInfoAsync(member, itemId, me.Id, cap, mediaSourceId, ct).ConfigureAwait(false), mediaSourceId);
+            return new OwnerMedia(
+                source.SupportsDirectStream || source.SupportsDirectPlay,
+                JsonSerializer.Serialize(source.File ?? []),
+                await ChaptersAsync(member, source.Id, me.Id, ct).ConfigureAwait(false));
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>A file's chapters: in Jellyfin, a file's media source id is also its item's id. None if they cannot be read.</summary>
+    private async Task<IReadOnlyList<Chapter>> ChaptersAsync(Member member, string sourceId, string userId, CancellationToken ct)
+    {
+        try
+        {
+            var item = await GetAsync<ItemDto>(member.BaseUrl, $"Items/{sourceId}?userId={userId}", member.Token, ct).ConfigureAwait(false);
+            return (item.Chapters ?? []).Select(c => new Chapter(c.StartPositionTicks, c.Name)).ToList();
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException)
+        {
+            return [];
         }
     }
 
@@ -473,7 +520,14 @@ public sealed class MemberClient : ICatalogSource, ICopyStreams, IMarkerSource
 
     private sealed record StreamDto(string? Type, int Index, string? Codec, string? Language, bool IsExternal, bool IsForced, bool IsHearingImpaired, int? Width = null);
 
-    private sealed record MediaSourceDto(string Id, bool SupportsDirectStream, bool SupportsDirectPlay, string? TranscodingUrl);
+    private sealed record MediaSourceDto(string Id, bool SupportsDirectStream, bool SupportsDirectPlay, string? TranscodingUrl)
+    {
+        /// <summary>The rest of the source (container, runtime, tracks), handed over unread in OwnerMedia.</summary>
+        [System.Text.Json.Serialization.JsonExtensionData]
+        public Dictionary<string, JsonElement>? File { get; set; }
+    }
+
+    private sealed record ChapterDto(long StartPositionTicks, string? Name);
 
     private sealed record PlaybackInfoDto(List<MediaSourceDto> MediaSources);
 
@@ -499,7 +553,8 @@ public sealed class MemberClient : ICatalogSource, ICopyStreams, IMarkerSource
         PolicyDto? Policy = null,
         List<StreamDto>? MediaStreams = null,
         int? MediaSourceCount = null,
-        List<SourceDto>? MediaSources = null);
+        List<SourceDto>? MediaSources = null,
+        List<ChapterDto>? Chapters = null);
 
     private sealed record SourceDto(string Id, List<StreamDto>? MediaStreams);
 }

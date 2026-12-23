@@ -108,7 +108,7 @@ Updates then show up in the catalog like any other plugin.
 ### By hand
 
 1. Get the two files `Jellyfin.Plugin.JellyShare.dll` and `JellyShare.Core.dll`, from the release zip or by building them (see [README](../README.md#build)).
-2. Copy them into a folder named `JellyShare_0.1.0.0` inside Jellyfin's `plugins` folder:
+2. Copy them into a folder named `JellyShare_0.2.0.0` inside Jellyfin's `plugins` folder:
 
    | Install | `plugins` folder |
    |---------|------------------|
@@ -149,16 +149,24 @@ Open **Dashboard → Plugins → Jelly Share**. Like **Dashboard → Users**, th
 
 ![Jelly Share page: one card per Member, Sync now, and the playback address setting](images/page-list.png)
 
-Press **+**: a wizard walks you through adding one friend, checking each step before the next.
+Joining takes one half on each side: you **share** with your friend, and you **connect** to them. The halves can be done in any order, days apart, and neither of you needs the other to be there. For example:
 
-1. **Their account on your server.** Enter your friend's name, tick the libraries to share, and set the Circle bitrate cap. The plugin makes the restricted `circle-<name>` account described in section 2 (never with access to your Circle libraries) and shows its password once: send it to your friend with your server's Tailscale address. If you made the account yourself, press **I already made it**.
+1. You share with Paul, and send him the account. His card on your page reads **Not connected yet**.
+2. Later, Paul connects to your server with that account and shares his own with you.
+3. Later still, you open Paul's card and press **Connect to their server**.
+
+Press **+** and choose **Share with a friend** (step 1 below) or **Connect to a friend** (steps 2 to 4). Use the same name for your friend in both: it links their card to their `circle-<name>` account.
+
+1. **Their account on your server.** Enter your friend's name, tick the libraries to share, and set the Circle bitrate cap. The plugin makes the restricted `circle-<name>` account described in section 2 (never with access to your Circle libraries) and shows its password once: send it to your friend with your server's Tailscale address. Then go on to connect, or press **Finish** and do it later from their card. An account you made yourself counts too, if it is named `circle-<name>`.
 2. **Tailscale.** Share your server with your friend on Tailscale and accept their share, then tick **Done**.
-3. **Their server.** Enter their Tailscale address, with the port. **Check the address** tells you whether a Jellyfin answers there, with its name and version, or why not.
+3. **Their server.** Enter your friend's name and their Tailscale address, with the port. **Check the address** tells you whether a Jellyfin answers there, with its name and version, or why not.
 4. **Your account on their server.** Enter the Circle account they made for you. The plugin logs in, keeps a token (not the password), and reads their titles right away. **Sync now and finish** brings their titles into your Circle libraries.
 
 ![Wizard, step 1 done: the Circle account made for Paul, to send him](images/page-add-account.png)
 
 ![Wizard, step 4: logged in to the friend's server and their titles read](images/page-add-done.png)
+
+If the password was lost, open the waiting friend's card and press **New password**. A Member you have no account for reads **Not shared back**: open their card and press **Share with them**. A disabled account counts as not shared.
 
 Click a card to see the Member's details: status and reason, titles shared, bitrate cap, when it was last reachable. **Check now** asks their server right away. **Change the address** takes their new address if their server moved (a new Tailscale name), without the password. **Log in again** takes a new password if they re-enabled or recreated your Circle account. **Remove from the Circle** removes them.
 
@@ -204,7 +212,7 @@ When a friend has several versions of a title (4K and 1080p), the plugin plays t
 
 ## Playback address
 
-Each Remote title is a `.strm` file holding an address of the plugin on your own server, which only your server fetches. The address carries a secret generated at install, so a reverse proxy or `tailscale serve` on the same machine does not open it to other people. By default it follows Jellyfin's own HTTP port and base URL (**Dashboard → Networking**), for example `http://localhost:8096`. If that cannot work in your setup, set **Playback address** on the Jelly Share page; the `.strm` files are rewritten at the next Sync.
+Each Remote title is a `.strm` file holding an address of the plugin on your own server, which only your server fetches. The address carries a secret generated at install, so a reverse proxy or `tailscale serve` on the same machine does not open it to other people. By default it follows Jellyfin's own HTTP port and base URL (**Dashboard → Networking**), for example `http://localhost:8096`. Leave it empty unless that cannot work in your setup. It is **not** your server's public address: through a reverse proxy (Traefik, Nginx…) every play would be refused with `403 Forbidden`, so the page tries the address before saving it. To set one, use **Playback address** on the Jelly Share page; the `.strm` files are rewritten at the next Sync.
 
 ## Current limits
 

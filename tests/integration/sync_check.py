@@ -37,6 +37,12 @@ for _ in range(150):  # a fresh server needs a few minutes for its first scan
         break
     time.sleep(2)
 
+# ... and has read Big Buck Bunny's chapters: sync.sh may have just replaced that file.
+for _ in range(60):
+    if any(len(i.get("Chapters") or []) == 2 for i in call(B, "GET", "/Items?recursive=true&includeItemTypes=Movie&fields=Chapters&searchTerm=Big%20Buck", token=tb)["Items"]):
+        break
+    time.sleep(1)
+
 # Start from no Member and the automatic playback address, whatever an interrupted run left behind.
 for m in call(A, "GET", "/JellyShare/Members", token=ta):
     call(A, "DELETE", "/JellyShare/Members/" + urllib.parse.quote(m["Name"]), token=ta)
@@ -88,6 +94,20 @@ for _ in range(150):  # a fresh server needs a few minutes for its first scan
 check(len(circle) == 4, f"A indexed 4 Remote titles ({[i['Name'] for i in circle]})")
 
 bbb_id = [i for i in circle if "Big Buck" in i["Name"]][0]["Id"]
+
+# Before anyone plays them, and before any probe: CircleMediaProvider describes each title while it is indexed.
+def described():
+    ids = ",".join(i["Id"] for i in circle)
+    got = call(A, "GET", f"/Items?ids={ids}&fields=MediaStreams,Chapters", token=ta)["Items"]
+    return {i["Name"]: (bool(i.get("RunTimeTicks")), sorted({s["Type"] for s in i.get("MediaStreams") or []} & {"Audio", "Video"}), len(i.get("Chapters") or [])) for i in got}
+for _ in range(15):
+    seen = described()
+    if all(v[:2] == (True, ["Audio", "Video"]) for v in seen.values()):
+        break
+    time.sleep(1)
+check(all(v[:2] == (True, ["Audio", "Video"]) for v in seen.values()), f"Remote titles show their runtime and tracks before being played ({seen})")
+bbb_chapters = lambda: [c.get("Name") for c in call(A, "GET", f"/Items?ids={bbb_id}&fields=Chapters", token=ta)["Items"][0].get("Chapters") or []]
+check(bbb_chapters() == ["Opening", "Ending"], f"a Remote title has its owner's chapters ({bbb_chapters()})")
 for _ in range(30):
     streams = call(A, "GET", f"/Items?ids={bbb_id}&fields=MediaStreams", token=ta)["Items"][0].get("MediaStreams") or []
     st = sorted((x.get("Language"), x.get("IsForced"), x.get("IsExternal")) for x in streams if x["Type"] == "Subtitle")
@@ -256,6 +276,7 @@ try:
     src, url = client_plays_with_seek()
     check(src.get("Container") == "hls" and src.get("RunTimeTicks"),
           f"over the cap, A sees an HLS source with a runtime (container={src.get('Container')}, RunTimeTicks={src.get('RunTimeTicks')})")
+    check(bbb_chapters() == ["Opening", "Ending"], f"over the cap, the chapters are still the file's ({bbb_chapters()})")
     if src.get("Container") == "hls":
         body = urllib.request.urlopen(url, timeout=60).read().decode()
         variant = urllib.parse.urljoin(url, [l for l in body.splitlines() if l and not l.startswith("#")][0])
@@ -313,6 +334,11 @@ live = call(A, "POST", "/JellyShare/Members/bob/Check", token=ta)
 check(live["Status"] == "Reachable" and live["Titles"] == bob["Titles"], f"Check now reads bob's Catalog live ({live})")
 status, _, body = call(A, "POST", "/JellyShare/Settings", {"PlaybackBaseUrl": "ftp://nope"}, token=ta, raw=True)
 check(status == 400, f"settings refuse a non-http playback address ({status})")
+# As through a reverse proxy: the call reaches A from its network address, not from loopback, so every play would be refused.
+for bad, says in (("http://jelly-a:8096", "refused"), ("http://localhost:1", "cannot reach itself"), ("http://localhost:8096/elsewhere", "does not answer")):
+    status, _, body = call(A, "POST", "/JellyShare/Settings", {"PlaybackBaseUrl": bad}, token=ta, raw=True)
+    check(status == 400 and says in body.decode(), f"settings refuse a playback address that cannot play: {bad} ({status}, {body.decode()[:60]})")
+check(call(A, "GET", "/JellyShare/Settings", token=ta)["PlaybackBaseUrl"] == "", "a refused playback address is not saved")
 before = call(A, "GET", "/JellyShare/Settings", token=ta)["LastSync"]
 status, _, _ = call(A, "POST", "/JellyShare/Sync", token=ta, raw=True)
 for _ in range(30):
@@ -341,6 +367,20 @@ seen = call(A, "GET", f"/Items?userId={dave['Id']}&recursive=true&includeItemTyp
 check(seen and not any("/circle/" in (i.get("Path") or "") for i in seen), f"the friend logs in with the password shown and sees no Circle title ({len(seen)} movies)")
 status, _, _ = call(A, "POST", "/JellyShare/Wizard/CircleAccount", {"Friend": "Dave Été", "LibraryIds": [libs[0]["Id"]], "BitrateCapMbps": 0}, token=ta, raw=True)
 check(status == 409, f"the wizard refuses to make the same account twice ({status})")
+def links():
+    return {l["Friend"]: (l["Shared"], l["Connected"]) for l in call(A, "GET", "/JellyShare/Wizard/Links", token=ta)}
+now = links()
+check(now.get("dave-ete") == (True, False) and now.get("bob") == (False, True),
+      f"a friend shared with waits to be connected, and a Member without an account here shows as not shared back ({now})")
+renewed = call(A, "POST", "/JellyShare/Wizard/CircleAccount/Password", {"Name": "dave-ete"}, token=ta)
+old_pw, _, _ = call(A, "POST", "/Users/AuthenticateByName", {"Username": "circle-dave-ete", "Pw": made["Password"]}, raw=True)
+new_pw, _, _ = call(A, "POST", "/Users/AuthenticateByName", {"Username": "circle-dave-ete", "Pw": renewed["Password"]}, raw=True)
+check(old_pw == 401 and new_pw == 200, f"a new password replaces the lost one (old {old_pw}, new {new_pw})")
+status, _, _ = call(A, "POST", "/JellyShare/Wizard/CircleAccount/Password", {"Name": "nobody"}, token=ta, raw=True)
+check(status == 404, f"no password is made for a friend without an account ({status})")
+call(A, "POST", f"/Users/{dave['Id']}/Policy", {**pol, "IsDisabled": True}, token=ta)
+now = links()
+check("dave-ete" not in now, f"a disabled Circle account no longer counts as shared ({now})")
 call(A, "DELETE", f"/Users/{dave['Id']}", token=ta, raw=True)
 found = call(A, "POST", "/JellyShare/Wizard/Probe", {"BaseUrl": "http://jelly-b:8096"}, token=ta)
 check(found["Answers"] and found["Version"], f"the address check finds B's Jellyfin ({found})")
@@ -495,6 +535,9 @@ try:
           f"a new address is taken without the password, titles stay and play ({status}, {member('bob')['BaseUrl']}, {code})")
     status, _, body = move_bob("http://jelly-b:9999")
     check(status == 400 and member("bob")["BaseUrl"] == f"http://{b_ip}:8096/", f"an address where nothing answers is refused ({status}, {body[:80]!r})")
+    t0 = time.time()
+    status, _, body = move_bob("http://10.255.255.1:8096")  # an address where packets are lost
+    check(status == 400 and time.time() - t0 < 15 and b"No Jellyfin answered" in body, f"a silent address is refused quickly ({status}, {time.time() - t0:.0f} s, {body[:90]!r})")
     status, _, body = move_bob("http://jelly-c:8096")
     check(status == 400 and b"log in again" in body, f"another Jellyfin, which does not know the token, is refused ({status}, {body[:80]!r})")
 finally:

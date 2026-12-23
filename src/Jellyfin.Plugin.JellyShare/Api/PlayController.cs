@@ -26,6 +26,10 @@ public class PlayController : ControllerBase
         _log = log;
     }
 
+    /// <summary>Answers 204 when a Play URL built on this address would be accepted: how a playback address is tried.</summary>
+    [HttpGet("")]
+    public ActionResult Try() => IsThisServer() ? NoContent() : StatusCode(StatusCodes.Status403Forbidden);
+
     [HttpGet("{key}")]
     [HttpHead("{key}")]
     public async Task Play(

@@ -48,6 +48,7 @@ plugin = {
     "overview": "See and play your friends' titles from your own Jellyfin, over Tailscale.",
     "owner": "jelly-share",
     "category": "General",
+    "imageUrl": "https://raw.githubusercontent.com/jackuse/jelly-share/main/docs/images/logo-banner.png",
     "versions": [],
 }
 if os.path.exists(manifest_path):

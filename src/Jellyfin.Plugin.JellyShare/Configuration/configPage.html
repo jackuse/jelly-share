@@ -30,6 +30,7 @@
         #JellyShareConfigPage .js-back { margin-right: 0.5em; }
         #JellyShareConfigPage .js-danger { background: #c62828 !important; color: #fff !important; }
         #JellyShareConfigPage .js-check { margin-top: 0.8em; min-height: 1.4em; }
+        #JellyShareConfigPage .js-result { margin-top: 0.8em; min-height: 1.4em; }
         #JellyShareConfigPage form { max-width: 54em; }
         #JellyShareConfigPage .js-toolbar .material-icons { margin-right: 0.4em; }
         #JellyShareConfigPage .js-step.hide, #JellyShareConfigPage .js-w-account.hide, #JellyShareConfigPage .js-w-next3.hide, #JellyShareConfigPage .js-w-finish.hide { display: none; }
@@ -67,6 +68,7 @@
                             <div class="fieldDescription js-playback-help"></div>
                         </div>
                         <button is="emby-button" type="submit" class="raised button-submit block"><span>Save</span></button>
+                        <div class="js-result" role="status"></div>
                     </form>
                 </div>
             </div>
@@ -85,8 +87,10 @@
                     <dt>Last reachable</dt><dd class="js-d-seen"></dd>
                     <dt>Home server</dt><dd class="js-d-url"></dd>
                     <dt>Circle account</dt><dd class="js-d-user"></dd>
+                    <dt>Your titles</dt><dd class="js-d-shared"></dd>
                 </dl>
                 <div class="js-toolbar">
+                    <button is="emby-button" type="button" class="raised button-submit emby-button js-share hide"><span class="material-icons share" aria-hidden="true"></span><span>Share with them</span></button>
                     <button is="emby-button" type="button" class="raised emby-button js-checknow"><span class="material-icons network_check" aria-hidden="true"></span><span>Check now</span></button>
                     <button is="emby-button" type="button" class="raised emby-button js-danger js-remove"><span class="material-icons delete" aria-hidden="true"></span><span>Remove from the Circle</span></button>
                 </div>
@@ -97,6 +101,7 @@
                 <form class="js-move">
                     <div class="inputContainer"><input is="emby-input" type="url" class="js-m-url" label="Home server address" required /></div>
                     <button is="emby-button" type="submit" class="raised button-submit block"><span>Save the address</span></button>
+                    <div class="js-result" role="status"></div>
                 </form>
 
                 <h3 style="margin-top: 2em;">Update the Circle account</h3>
@@ -105,7 +110,39 @@
                     <div class="inputContainer"><input is="emby-input" type="text" class="js-r-user" label="Circle account user name" required /></div>
                     <div class="inputContainer"><input is="emby-input" type="password" class="js-r-pw" label="Circle account password" required /></div>
                     <button is="emby-button" type="submit" class="raised button-submit block"><span>Log in again</span></button>
+                    <div class="js-result" role="status"></div>
                 </form>
+            </div>
+
+            <!-- View: a friend we shared with, not a Member yet -->
+            <div class="js-view hide" data-view="waiting">
+                <div class="sectionTitleContainer flex align-items-center">
+                    <button is="paper-icon-button-light" type="button" class="paper-icon-button-light js-back" title="Back"><span class="material-icons arrow_back" aria-hidden="true"></span></button>
+                    <h2 class="sectionTitle js-p-name"></h2>
+                </div>
+                <p>You made their Circle account, so they can read your server. You do not see their titles yet: connect once they have sent you their server's address and the account they made for you.</p>
+                <div class="js-toolbar">
+                    <button is="emby-button" type="button" class="raised button-submit emby-button js-connect"><span class="material-icons link" aria-hidden="true"></span><span>Connect to their server</span></button>
+                    <button is="emby-button" type="button" class="raised emby-button js-newpw"><span class="material-icons key" aria-hidden="true"></span><span>New password</span></button>
+                </div>
+                <dl class="js-facts js-p-account hide">
+                    <dt>User name</dt><dd><code class="js-p-user"></code></dd>
+                    <dt>Password</dt><dd><code class="js-p-pw"></code></dd>
+                </dl>
+                <p class="fieldDescription">To stop sharing with them, disable or delete their account in Dashboard → Users.</p>
+            </div>
+
+            <!-- View: which half of adding a friend to do now -->
+            <div class="js-view hide" data-view="choose">
+                <div class="sectionTitleContainer flex align-items-center">
+                    <button is="paper-icon-button-light" type="button" class="paper-icon-button-light js-back" title="Back"><span class="material-icons arrow_back" aria-hidden="true"></span></button>
+                    <h2 class="sectionTitle">Add a Member</h2>
+                </div>
+                <p>Each of you shares with the other, then connects to the other. The two halves can be done in any order, days apart.</p>
+                <button is="emby-button" type="button" class="raised button-submit block js-c-share"><span>Share with a friend</span></button>
+                <div class="fieldDescription">Make the account they will use to read your server.</div>
+                <button is="emby-button" type="button" class="raised button-submit block js-c-connect"><span>Connect to a friend</span></button>
+                <div class="fieldDescription">They already sent you their server's address and an account.</div>
             </div>
 
             <!-- View 3: add a Member, as a wizard: each step is checked before the next -->
@@ -130,7 +167,6 @@
                         <div class="inputContainer"><input is="emby-input" type="number" min="0" step="0.5" class="js-w-cap" label="Circle bitrate cap (Mbit/s)" placeholder="No cap" />
                             <div class="fieldDescription">Above it, your server transcodes before sending; below it, the file is sent as is. Keep it under your upload speed. Empty: no cap.</div></div>
                         <button is="emby-button" type="submit" class="raised button-submit block"><span>Create their Circle account</span></button>
-                        <button is="emby-button" type="button" class="raised button-cancel block js-w-skip1"><span>I already made it: next</span></button>
                     </form>
                     <div class="js-w-account hide">
                         <p>Send this to your friend, with your server's Tailscale address (for example <code>http://yourserver.tailnet.ts.net:8096</code>). The password is shown only now.</p>
@@ -139,7 +175,9 @@
                             <dt>Password</dt><dd><code class="js-w-pw"></code></dd>
                             <dt>Shares</dt><dd class="js-w-shares"></dd>
                         </dl>
-                        <button is="emby-button" type="button" class="raised button-submit block js-w-next1"><span>Next</span></button>
+                        <button is="emby-button" type="button" class="raised button-submit block js-w-next1"><span>Next: connect to their server</span></button>
+                        <button is="emby-button" type="button" class="raised button-cancel block js-w-later"><span>Finish</span></button>
+                        <div class="fieldDescription js-w-later-help">You can connect later, from their card.</div>
                     </div>
                 </div>
 
@@ -155,6 +193,8 @@
 
                 <div class="js-step hide" data-step="3">
                     <form class="js-w3">
+                        <div class="inputContainer"><input is="emby-input" type="text" class="js-w-friend" label="Friend's name" required />
+                            <div class="fieldDescription">Shown on their card here. Use the same name as when you shared with them.</div></div>
                         <div class="inputContainer"><input is="emby-input" type="url" class="js-w-url" label="Their server's address" placeholder="http://paul.tailnet.ts.net:8096" required />
                             <div class="fieldDescription">Their Tailscale address, with the port.</div></div>
                         <button is="emby-button" type="submit" class="raised button-submit block"><span>Check the address</span></button>
@@ -182,6 +222,7 @@
             const page = document.querySelector('#JellyShareConfigPage');
             const q = sel => page.querySelector(sel);
             let members = [];
+            let links = [];
             let current = null;
 
             // Every call answers JSON except DELETE and Sync, which answer an empty body.
@@ -204,6 +245,7 @@
             const labels = { Reachable: 'Online', Offline: 'Offline', Revoked: 'Access revoked', Unknown: 'Not synced yet' };
             function statusOf(m) { return m.Status || 'Unknown'; }
             function statusLine(m) {
+                if (m.waiting) { return 'Not connected yet'; }
                 const st = statusOf(m);
                 if (st === 'Reachable') { return 'Online · ' + m.Titles + ' titles'; }
                 if (st === 'Offline') { return 'Offline · ' + m.Titles + ' titles'; }
@@ -243,7 +285,7 @@
                 const img = document.createElement('div');
                 img.className = 'cardImage defaultCardBackground defaultCardBackground' + ((index % 5) + 1) + ' flex align-items-center justify-content-center';
                 const icon = document.createElement('span');
-                icon.className = 'material-icons cardImageIcon dns';
+                icon.className = 'material-icons cardImageIcon ' + (m.waiting ? 'hourglass_empty' : 'dns');
                 img.appendChild(icon);
                 const badge = document.createElement('span');
                 badge.className = 'js-badge js-' + st;
@@ -262,18 +304,34 @@
                 sub.textContent = statusLine(m);
                 footer.appendChild(name);
                 footer.appendChild(sub);
+                if (!m.waiting && !isShared(m.Name)) { // its own line: a card is too narrow for both
+                    const half = document.createElement('div');
+                    half.className = 'cardText cardText-secondary';
+                    half.textContent = 'Not shared back';
+                    footer.appendChild(half);
+                }
                 box.appendChild(scal);
                 box.appendChild(footer);
                 el.appendChild(box);
-                content.addEventListener('click', () => openDetail(m.Name));
+                content.addEventListener('click', () => m.waiting ? openWaiting(m.Name) : openDetail(m.Name));
                 return el;
             }
+
+            // A friend we shared with who is not a Member yet: same card, opening the other half of the wizard.
+            function waitingCard(link, index) {
+                const el = card({ Name: link.Friend, waiting: true }, index);
+                el.querySelector('.js-badge').title = 'Waiting for you to connect';
+                return el;
+            }
+            function isShared(name) { return links.some(l => l.Friend === name && l.Shared); }
 
             function renderList() {
                 const cards = q('.js-cards');
                 cards.textContent = '';
                 members.forEach((m, i) => cards.appendChild(card(m, i)));
-                q('.js-empty').classList.toggle('hide', members.length > 0);
+                const waiting = links.filter(l => !l.Connected);
+                waiting.forEach((l, i) => cards.appendChild(waitingCard(l, members.length + i)));
+                q('.js-empty').classList.toggle('hide', members.length + waiting.length > 0);
             }
 
             function renderSettings(s) {
@@ -281,13 +339,14 @@
                     ? 'Last Sync ' + ago(s.LastSync) + ' · ' + s.RemoteTitles + ' Remote titles' + (s.SyncRunning ? ' · Sync running…' : '')
                     : (s.SyncRunning ? 'Sync running…' : 'No Sync yet.');
                 q('.js-playback').value = s.PlaybackBaseUrl || '';
-                q('.js-playback-help').textContent = 'How this server reaches its own Jelly Share endpoint; written into every Circle title. '
+                q('.js-playback-help').textContent = 'How this server reaches itself, not its public address; written into every Circle title. '
                     + 'Leave empty for automatic (now: ' + s.EffectivePlaybackBaseUrl + '). A change applies at the next Sync.';
             }
 
             function load() {
-                return Promise.all([api('GET', 'JellyShare/Members'), api('GET', 'JellyShare/Settings')]).then(([m, s]) => {
+                return Promise.all([api('GET', 'JellyShare/Members'), api('GET', 'JellyShare/Settings'), api('GET', 'JellyShare/Wizard/Links')]).then(([m, s, l]) => {
                     members = m;
+                    links = l;
                     renderList();
                     renderSettings(s);
                     if (current) {
@@ -316,6 +375,8 @@
                 q('.js-d-seen').textContent = ago(m.LastReachable);
                 q('.js-d-url').textContent = m.BaseUrl;
                 q('.js-d-user').textContent = m.UserName;
+                q('.js-d-shared').textContent = isShared(m.Name) ? 'Shared with them' : 'Not shared with them';
+                q('.js-share').classList.toggle('hide', isShared(m.Name));
                 q('.js-m-url').value = m.BaseUrl;
                 q('.js-r-user').value = m.UserName;
                 q('.js-r-pw').value = '';
@@ -326,8 +387,18 @@
                 if (!m) { return; }
                 current = name;
                 q('.js-check').textContent = '';
+                page.querySelectorAll('.js-result').forEach(r => { r.textContent = ''; });
                 fillDetail(m);
                 show('detail');
+            }
+
+            let waitingFor = null;
+            function openWaiting(name) {
+                waitingFor = name;
+                q('.js-p-name').textContent = name;
+                q('.js-p-account').classList.add('hide');
+                q('.js-p-pw').textContent = '';
+                show('waiting');
             }
 
             function backToList() { current = null; show('list'); }
@@ -339,7 +410,20 @@
             }
 
             page.querySelectorAll('.js-back').forEach(b => b.addEventListener('click', backToList));
-            const errorText = err => (err && err.text ? err.text() : Promise.resolve(''));
+            // The reason the server gave: a JSON string from our own API; an HTML error page says nothing useful.
+            const errorText = err => (err && err.text ? err.text() : Promise.resolve('')).then(t => {
+                try { const v = JSON.parse(t); return typeof v === 'string' ? v : ''; } catch (e) { return /^\s*</.test(t) ? '' : t; }
+            }, () => '');
+            // Says what became of a form, under its button, and leaves it there: Jellyfin's own notice is gone in seconds.
+            function report(form, busy, call, done, failed) {
+                const out = q(form + ' .js-result');
+                const button = q(form + ' button[type=submit]');
+                const say = (st, text) => { out.textContent = ''; out.appendChild(statusNode(st, text)); };
+                say('Unknown', busy);
+                button.disabled = true;
+                return call().then(() => say('Reachable', done), err => errorText(err).then(t => say('Revoked', t || failed)))
+                    .finally(() => { button.disabled = false; });
+            }
 
             // ---- Add-a-Member wizard: 1 their account here, 2 Tailscale, 3 their address, 4 our account there ----
             let wizard = {};
@@ -353,10 +437,18 @@
                 });
                 window.scrollTo(0, 0);
             }
-            function startWizard() {
+            // first: 1 to share, 2 to connect. name: the friend, when their card started it.
+            function startWizard(first, name) {
                 wizard = {};
+                current = null;
                 ['.js-w1', '.js-w3', '.js-w4'].forEach(f => q(f).reset());
+                q('.js-w1').classList.remove('hide');
                 q('.js-w-account').classList.add('hide');
+                q('.js-w-name').value = name || '';
+                q('.js-w-friend').value = name || '';
+                const connected = members.some(m => m.Name === name);
+                q('.js-w-next1').classList.toggle('hide', connected);
+                q('.js-w-later-help').classList.toggle('hide', connected);
                 q('.js-w-shared').checked = false;
                 q('.js-w-next2').disabled = true;
                 ['.js-w-found', '.js-w-done'].forEach(c => { q(c).textContent = ''; });
@@ -386,10 +478,22 @@
                         libs.appendChild(label);
                     });
                 }, () => { libs.textContent = 'Could not list your libraries.'; });
-                step(1);
+                step(first);
                 show('add');
             }
-            q('.js-add').addEventListener('click', startWizard);
+            q('.js-add').addEventListener('click', () => show('choose'));
+            q('.js-c-share').addEventListener('click', () => startWizard(1));
+            q('.js-c-connect').addEventListener('click', () => startWizard(2));
+            q('.js-share').addEventListener('click', () => startWizard(1, current));
+            q('.js-connect').addEventListener('click', () => startWizard(2, waitingFor));
+            q('.js-newpw').addEventListener('click', () => {
+                if (!window.confirm('Make a new password for ' + waitingFor + '? The old one stops working.')) { return; }
+                api('POST', 'JellyShare/Wizard/CircleAccount/Password', { Name: waitingFor }).then(a => {
+                    q('.js-p-user').textContent = a.UserName;
+                    q('.js-p-pw').textContent = a.Password;
+                    q('.js-p-account').classList.remove('hide');
+                }, err => errorText(err).then(t => alertMsg(t || 'Could not change the password.')));
+            });
 
             q('.js-w1').addEventListener('submit', e => {
                 e.preventDefault();
@@ -404,14 +508,12 @@
                         q('.js-w-shares').textContent = a.Libraries + (a.Libraries === 1 ? ' library' : ' libraries') + ', bitrate cap ' + mbps(a.BitrateCap);
                         q('.js-w1').classList.add('hide');
                         q('.js-w-account').classList.remove('hide');
+                        q('.js-w-friend').value = wizard.name;
+                        return load();
                     }, err => errorText(err).then(t => alertMsg(t || 'Could not create the Circle account.')));
             });
-            q('.js-w-skip1').addEventListener('click', () => {
-                wizard.name = q('.js-w-name').value.trim();
-                if (!wizard.name) { alertMsg("Enter your friend's name first: it labels their card."); return; }
-                step(2);
-            });
-            q('.js-w-next1').addEventListener('click', () => { q('.js-w1').classList.remove('hide'); step(2); });
+            q('.js-w-next1').addEventListener('click', () => step(2));
+            q('.js-w-later').addEventListener('click', backToList);
             q('.js-w-shared').addEventListener('change', () => { q('.js-w-next2').disabled = !q('.js-w-shared').checked; });
             q('.js-w-next2').addEventListener('click', () => step(3));
 
@@ -419,6 +521,7 @@
                 e.preventDefault();
                 const out = q('.js-w-found');
                 const url = q('.js-w-url').value.trim();
+                wizard.name = q('.js-w-friend').value.trim();
                 out.textContent = 'Checking…';
                 q('.js-w-next3').classList.add('hide');
                 api('POST', 'JellyShare/Wizard/Probe', { BaseUrl: url }).then(r => {
@@ -459,27 +562,22 @@
                     backToList();
                     alertMsg('Sync started. Their titles appear in the Circle libraries in a few minutes.');
                     setTimeout(load, 3000);
-                });
+                }, () => alertMsg('Could not start the Sync.'));
             });
 
             q('.js-relogin').addEventListener('submit', e => {
                 e.preventDefault();
                 const m = members.find(x => x.Name === current);
-                addMember(m.Name, m.BaseUrl, q('.js-r-user').value.trim(), q('.js-r-pw').value)
-                    .then(() => load())
-                    .then(() => alertMsg('Logged in again. Press Sync now to bring their titles back.'),
-                          () => alertMsg('Could not log in with this account.'));
+                report('.js-relogin', 'Logging in…',
+                    () => addMember(m.Name, m.BaseUrl, q('.js-r-user').value.trim(), q('.js-r-pw').value).then(load),
+                    'Logged in again. Press Sync now to bring their titles back.', 'Could not log in with this account.');
             });
 
             q('.js-move').addEventListener('submit', e => {
                 e.preventDefault();
-                loading(true);
-                api('POST', 'JellyShare/Members/' + encodeURIComponent(current) + '/Address', { BaseUrl: q('.js-m-url').value.trim() })
-                    .finally(() => loading(false))
-                    .then(() => load())
-                    .then(() => alertMsg('Address saved. Their titles keep playing from the new address.'),
-                          err => (err && err.text ? err.text() : Promise.resolve(''))
-                              .then(t => alertMsg(t || 'Could not reach this Member at the new address.')));
+                report('.js-move', 'Checking the address…',
+                    () => api('POST', 'JellyShare/Members/' + encodeURIComponent(current) + '/Address', { BaseUrl: q('.js-m-url').value.trim() }).then(load),
+                    'Address saved. Their titles keep playing from the new address.', 'Not saved: could not reach this Member at the new address.');
             });
 
             q('.js-checknow').addEventListener('click', () => {
@@ -495,25 +593,26 @@
             });
 
             q('.js-remove').addEventListener('click', () => {
-                if (!window.confirm('Remove ' + current + ' from the Circle? Their titles disappear at the next Sync.')) { return; }
-                api('DELETE', 'JellyShare/Members/' + encodeURIComponent(current)).then(() => { backToList(); return load(); });
+                if (!window.confirm('Remove ' + current + ' from the Circle? Their titles disappear at the next Sync.' + (isShared(current) ? ' They can still read your server until you disable their account in Dashboard → Users.' : ''))) { return; }
+                api('DELETE', 'JellyShare/Members/' + encodeURIComponent(current)).then(() => { backToList(); return load(); })
+                    .catch(err => errorText(err).then(t => alertMsg(t || 'Could not remove this Member.')));
             });
 
             q('.js-sync').addEventListener('click', () => {
                 api('POST', 'JellyShare/Sync').then(() => {
                     alertMsg('Sync started. It takes a few seconds, then Jellyfin scans the Circle libraries.');
                     setTimeout(load, 3000);
-                });
+                }, () => alertMsg('Could not start the Sync.'));
             });
 
             q('.js-settings').addEventListener('submit', e => {
                 e.preventDefault();
-                api('POST', 'JellyShare/Settings', { PlaybackBaseUrl: q('.js-playback').value.trim() })
-                    .then(s => { renderSettings(s); alertMsg('Saved. The Circle titles are updated at the next Sync.'); },
-                          () => alertMsg('The playback address must be an http:// or https:// URL, or empty.'));
+                report('.js-settings', 'Checking the address…',
+                    () => api('POST', 'JellyShare/Settings', { PlaybackBaseUrl: q('.js-playback').value.trim() }).then(renderSettings),
+                    'Saved. Press Sync now to update the Circle titles.', 'Not saved: the playback address must be an http:// or https:// URL, or empty.');
             });
 
-            page.addEventListener('pageshow', () => { backToList(); load(); });
+            page.addEventListener('pageshow', () => { backToList(); load().catch(() => { q('.js-summary').textContent = 'Could not load Jelly Share. Reload the page.'; }); });
         })();
     </script>
 </div>

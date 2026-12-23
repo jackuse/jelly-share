@@ -48,6 +48,14 @@ _Avoid_: Private library, hidden library
 The restricted Jellyfin user a **Member** creates on their **Home server** for another **Member**. The other Member's **Home server** uses it to read the **Catalog** and to stream.
 _Avoid_: Peer user, guest account, federation user
 
+**Shared with**:
+Said of a friend whose enabled **Circle account** exists on this **Home server**: they can read its **Catalog**.
+_Avoid_: Invited, pending
+
+**Connected to**:
+Said of a friend whose **Catalog** this **Home server** reads: they are a **Member** here. Joining is complete when both servers are shared with and connected to each other; the steps can happen in any order.
+_Avoid_: Added, linked, paired
+
 **Member status**:
 How another **Member**'s **Home server** answered at the last **Sync**: **Reachable**, **Offline** or **Revoked**.
 _Avoid_: Health, connection state

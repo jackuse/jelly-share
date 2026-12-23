@@ -32,6 +32,24 @@ public sealed class CircleAccounts
         return _users.GetUserByName(name) is null ? name : null;
     }
 
+    /// <summary>The users that can log in here. A disabled Circle account shares nothing: that is how a friend is cut off.</summary>
+    public IReadOnlyList<string> EnabledUserNames() =>
+        _users.GetUsers().Where(u => !_users.GetUserDto(u, null).Policy.IsDisabled).Select(u => u.Username).ToList();
+
+    /// <summary>Gives the friend's Circle account a new password, for one that was lost; null when there is no such account.</summary>
+    public async Task<Made?> NewPasswordAsync(string friend)
+    {
+        if (_users.GetUserByName(CircleAccount.UserName(friend)) is not { } user)
+        {
+            return null;
+        }
+
+        var password = CircleAccount.NewPassword();
+        await _users.ChangePassword(user.Id, password).ConfigureAwait(false);
+        _log.LogInformation("Jelly Share: gave the Circle account {User} a new password", user.Username);
+        return new Made(user.Username, password);
+    }
+
     /// <summary>
     /// Makes the friend's Circle account: a hidden user that can read these libraries and play under the cap, and
     /// nothing else. A new Jellyfin user has no password and may read every library: it is restricted first, checked,

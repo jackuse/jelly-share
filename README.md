@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/images/logo.svg" alt="Jelly Share" width="160"></p>
+
 # JellyShare
 
 A Jellyfin plugin that lets friends, each running their own Jellyfin server, see and play each other's catalogs without copying files: a *Circle* of *Members*, in the spirit of Plex library sharing.
@@ -10,7 +12,7 @@ The viewer's server lists the other Members' titles in its *Circle libraries* (a
 - [`docs/adr/`](docs/adr/): architecture decisions.
 - [`docs/spikes/`](docs/spikes/): spike reports. [`docs/research/`](docs/research/) holds the background research.
 
-Status: plugin 0.1.0, targets **Jellyfin 12.4** (`net10.0`).
+Status: plugin 0.2.0, targets **Jellyfin 12.4** (`net10.0`).
 
 ## Layout
 
@@ -40,14 +42,14 @@ Status: plugin 0.1.0, targets **Jellyfin 12.4** (`net10.0`).
 
 Output path is inside the container, so `/repo/build/plugin` lands in `build/plugin/`. The plugin is the two files `Jellyfin.Plugin.JellyShare.dll` and `JellyShare.Core.dll`.
 
-To install it by hand, copy those two files into `<jellyfin config>/plugins/JellyShare_0.1.0.0/` and restart Jellyfin.
+To install it by hand, copy those two files into `<jellyfin config>/plugins/JellyShare_0.2.0.0/` and restart Jellyfin.
 
 ## Release
 
 Bump `<AssemblyVersion>` in the plugin's `.csproj`, commit, then push a matching tag:
 
 ```bash
-git tag v0.1.0.0 && git push origin v0.1.0.0
+git tag v0.2.0.0 && git push origin v0.2.0.0
 ```
 
 `.github/workflows/release.yml` checks that the tag matches `<AssemblyVersion>`, runs `scripts/release.sh`, and publishes a GitHub release with the zip and `manifest.json`. The manifest starts from the latest release's, so it lists every published version. The Circle's plugin repository is then:

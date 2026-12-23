@@ -30,6 +30,14 @@ clip "$SPIKE/media/b" "movies/Elephants Dream (2006) [tmdbid-9761]/Elephants Dre
 # Big Buck Bunny has external French (forced) and English subtitles.
 printf "1\n00:00:01,000 --> 00:00:03,000\nBonjour le cercle\n" > "$SPIKE/media/b/movies/Big Buck Bunny (2008) [tmdbid-10378]/Big Buck Bunny (2008) [tmdbid-10378].fr.forced.srt"
 printf "1\n00:00:01,000 --> 00:00:03,000\nHello circle\n" > "$SPIKE/media/b/movies/Big Buck Bunny (2008) [tmdbid-10378]/Big Buck Bunny (2008) [tmdbid-10378].en.srt"
+# ... and two chapters. The file is made again once if an earlier version of this script made it without them.
+if [ ! -f "$SPIKE/media/b/chapters.txt" ]; then
+  printf ';FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=2000\ntitle=Opening\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=2000\nEND=5000\ntitle=Ending\n' > "$SPIKE/media/b/chapters.tmp"
+  podman run --rm -v "$SPIKE/media/b:/out:Z" --entrypoint /usr/lib/jellyfin-ffmpeg/ffmpeg "$IMG" -hide_banner -loglevel error -y \
+    -f lavfi -i testsrc2=size=640x360:rate=24 -f lavfi -i sine=frequency=440 -f ffmetadata -i /out/chapters.tmp -t 5 -map 0:v -map 1:a -map_chapters 2 \
+    -c:v libx264 -pix_fmt yuv420p -c:a aac "/out/movies/Big Buck Bunny (2008) [tmdbid-10378]/Big Buck Bunny (2008) [tmdbid-10378].mkv"
+  mv "$SPIKE/media/b/chapters.tmp" "$SPIKE/media/b/chapters.txt"
+fi
 # C (second owner) has its own copy of Big Buck Bunny, and one title nobody else has.
 clip "$SPIKE/media/c" "movies/Big Buck Bunny (2008) [tmdbid-10378]/Big Buck Bunny (2008) [tmdbid-10378].mkv"
 clip "$SPIKE/media/c" "movies/Cosmos Laundromat (2015) [tmdbid-358332]/Cosmos Laundromat (2015) [tmdbid-358332].mkv"

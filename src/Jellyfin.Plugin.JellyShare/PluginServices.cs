@@ -11,6 +11,7 @@ public sealed class PluginServices : IPluginServiceRegistrator
     {
         serviceCollection.AddSingleton<CircleContext>();
         serviceCollection.AddSingleton<CircleAccounts>();
+        serviceCollection.AddSingleton<DescribedTitles>();
         serviceCollection.AddSingleton<JellyfinHomeServer>();
         serviceCollection.AddSingleton<MediaBrowser.Controller.MediaSegments.IMediaSegmentProvider, CircleSegmentProvider>();
     }

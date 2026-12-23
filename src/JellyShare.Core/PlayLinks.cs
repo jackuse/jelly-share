@@ -25,6 +25,9 @@ public sealed class PlayLinks
     /// <summary>A new random secret, for a fresh install.</summary>
     public static string NewSecret() => Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
 
+    /// <summary>A URL that plays nothing and only says whether this base and secret are accepted.</summary>
+    public string Try() => $"{_base}?{SecretParameter}={Uri.EscapeDataString(_secret)}";
+
     public string Title(string key) => $"{_base}/{key}?{SecretParameter}={Uri.EscapeDataString(_secret)}";
 
     /// <summary>The Play URL of one version of a title: that Member's Copy and that file, with no fallback.</summary>

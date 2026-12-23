@@ -122,13 +122,20 @@ public class MembersController : ControllerBase
 
         var baseUrl = uri.OriginalString;
 
+        // First without the token: quick when nothing answers, and it names the server that does.
+        var probe = await _circle.Client().ProbeAsync(uri, ct).ConfigureAwait(false);
+        if (!probe.Answers)
+        {
+            return BadRequest($"No Jellyfin answered at {baseUrl}: {probe.Reason}");
+        }
+
         var result = await _circle.Client().ReadAsync(new Member(m.Name, uri, m.Token), ct).ConfigureAwait(false);
         switch (result)
         {
             case CatalogResult.Offline offline:
-                return BadRequest($"No Jellyfin answered at {baseUrl}: {offline.Reason}");
+                return BadRequest($"The server at {baseUrl} answered, but its titles could not be read: {offline.Reason}");
             case CatalogResult.Revoked:
-                return BadRequest($"The server at {baseUrl} does not accept your Circle account: log in again with its password");
+                return BadRequest($"{probe.ServerName} answered at {baseUrl}, but does not accept your Circle account. Check that it is {m.Name}'s server; if it is, log in again with the password");
         }
 
         m.BaseUrl = baseUrl;
